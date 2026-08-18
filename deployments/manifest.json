@@ -1,0 +1,54 @@
+{
+	"$schema": "This file is data only — no contract reads it, and it cannot change any deployed vault's behavior. It exists so customers and FreezeRadar's own backend have one canonical, publicly-auditable source for which addresses are real.",
+	"contractVersion": "1.0.0",
+	"immutable": true,
+	"deployments": [
+		{
+			"network": "sepolia",
+			"chainId": 11155111,
+			"kind": "testnet",
+			"status": "pending",
+			"create2Prefix": "0xff",
+			"factory": null,
+			"deployBlock": null,
+			"deployTxHash": null,
+			"verified": false,
+			"explorerUrl": null,
+			"bytecodeHash": null,
+			"deployedAt": null
+		},
+		{
+			"network": "nile",
+			"chainId": null,
+			"kind": "testnet",
+			"status": "pending",
+			"create2Prefix": "0x41",
+			"factory": null,
+			"deployBlock": null,
+			"deployTxHash": null,
+			"verified": false,
+			"explorerUrl": null,
+			"bytecodeHash": null,
+			"deployedAt": null,
+			"note": "TVM CREATE2 address derivation (0x41 prefix) has not yet been cross-checked against a real Nile deployment -- required before this entry can move past 'pending'. See the Phase 1 completion test in the plan."
+		},
+		{
+			"network": "ethereum",
+			"chainId": 1,
+			"kind": "mainnet",
+			"status": "not_deployed",
+			"create2Prefix": "0xff",
+			"factory": null,
+			"note": "Blocked on: external audit, staged canary rollout per the plan's Phase 8. Do not deploy here from this script without both."
+		},
+		{
+			"network": "tron",
+			"chainId": null,
+			"kind": "mainnet",
+			"status": "not_deployed",
+			"create2Prefix": "0x41",
+			"factory": null,
+			"note": "Blocked on: external audit, staged canary rollout, and independent confirmation that TRON's own solc build produces bytecode-equivalent (or behaviorally equivalent) output to what forge compiled this contract with."
+		}
+	]
+}
