@@ -36,6 +36,30 @@
 				"sweepNativeTxHash": "0x002124a07aae720689f2bc572f5be567e459b223c3c18a4d3e53268e8a6120fb",
 				"result": "0.01 ETH sent to the deposit vault before it was deployed; confirmed the vault correctly held it uncollectable until deployVault ran, then sweepNative moved the full balance to treasury. Confirmed via before/after balance checks. An earlier sweepNative attempt before deployVault (0x70b89bab235fbf7917577cbef3202837fe338d164d98d2eb0ca7d937379a08aa) was a manual test-sequencing mistake, not a product bug: calling a function on a codeless address is a silent EVM no-op (only 22400 gas used, no state change) -- not a vulnerability, since the real deployVault + sweepNative sequence behaved correctly."
 			},
+			"hierarchySweepTest": {
+				"weeklyVault": "0x91d87a82e08614cEcABA16C0C58146c80dB13681",
+				"weeklyVaultIndex": 1,
+				"monthlyVault": "0x4Dbb5E65625246d5657f31c231315b2215175e24",
+				"monthlyVaultIndex": 2,
+				"depositToDepositVaultTxHash": "0x77ccb832f3f26387f36d606f441686fe3b3e2247236b56f55c8dff3e57bd82cc",
+				"siblingSweepDepositToWeeklyTxHash": "0xeeb6caa01067a1359e21a3e8c2eeb5888149102c10efbfd2a2851ea95f2f2e9d",
+				"deployWeeklyVaultTxHash": "0x97717199bce02055b2623a2aa63c0dc8fd6bfd19986955bc1e000bd6b861d603",
+				"weeklyToTreasurySweepTxHash": "0x0821c2c44e6bc0c5edd117c136f6c7e2ac567c5f6bdae993683c53592d18c01b",
+				"depositToWeeklyVaultTxHash": "0x6415cb8fd5b0258565ad1bbd2404896494602f746bdbbd70b568e6743554da92",
+				"siblingSweepWeeklyToMonthlyTxHash": "0x81c17398a25fb29909fd3f148f37dfc3c445402a3de31950702f714276a7ed87",
+				"deployMonthlyVaultTxHash": "0xe8755c765501a394bd5048fa890d4845a4a483690bd87a7f73a950ed2be68849",
+				"monthlyToTreasurySweepTxHash": "0x9234c4c9f872f629fe7431426e3b303933786d84a19a264b4740a6ebb0f6218c",
+				"result": "Full deposit -> weekly -> monthly -> treasury hierarchy confirmed on real deployed bytecode. sweepNative(to, siblingIndex) correctly moved funds into undeployed sibling vaults at both hops (isSiblingVault check passes against computeVaultAddress, funds land at a codeless address exactly like any plain ETH transfer). Each intermediate vault was then deployed on first use and swept onward. Confirmed via balance checks at every hop; treasury balance increased by exactly the swept amount each time."
+			},
+			"recoveryTest": {
+				"vault": "0x583c6aef62fef5c1ee96c8c515fcea0da412757e",
+				"asset": "native (address(0))",
+				"depositTxHash": "0x244cc75605d23879b0af5a24484826edfd935ca21948caeceeda76fb3dc60097",
+				"proposeRecoveryTxHash": "0x72ffeacbe569f7e71468fb9b1c86bf931bf1c6e8b85d948f8786b2ae329cde44",
+				"snapshotDestination": "0xc695632d66F225EbA7e86a226A4127699cd32a14",
+				"cancelRecoveryTxHash": "0x2f4b8ca03ee6532006f6731c43933ec20f69dd22ebf85dda1a9af93d2eeeb49a",
+				"result": "proposeRecovery correctly snapshotted policy.backupWallet() and set a 48h timelock. An immediate executeRecovery attempt reverted with RecoveryTimelockNotElapsed on the real deployed contract, not just in the Foundry test suite. A non-owner (operator) cancelRecovery attempt reverted with NotOwner; the actual owner's cancelRecovery succeeded and cleared pendingRecovery. Full post-timelock successful execution is not re-tested live (48h wait is impractical on a live testnet run) -- that path is already covered by the Foundry invariant suite using time-warp cheatcodes; this live test's purpose was only to confirm the deployed bytecode's guards behave identically to the test suite, which they do."
+			},
 			"tokenSweepTest": {
 				"testToken": "0x8f01a7a59f7ab8a6a1c987444e9ba19360985559",
 				"testTokenNote": "MockERC20 (test/mocks/MockERC20.sol) deployed standalone as a throwaway 'tUSDT' for this test -- not part of the production contract set, mint() is unrestricted.",
