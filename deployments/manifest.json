@@ -25,7 +25,17 @@
 				"deployTxHash": "0xc10042ed464f57e331adc2420ddc0d74b5523db021641d83ab2f34a95e0e9730",
 				"result": "computeVaultAddress's offline prediction exactly matched the real deployed vault address; confirmed via cast code returning real bytecode at the predicted address."
 			},
-			"note": "Etherscan-verified (source matches deployed bytecode). Deterministic-address derivation cross-checked and confirmed -- see addressDerivationTest."
+			"note": "Etherscan-verified (source matches deployed bytecode). Deterministic-address derivation cross-checked and confirmed -- see addressDerivationTest.",
+			"nativeSweepTest": {
+				"testPolicy": "0x491d353a31c4f6a707db5944f5ab464cad1b23ce",
+				"testVault": "0x583c6aef62fef5c1ee96c8c515fcea0da412757e",
+				"treasury": "0x25b84A36B38f2c09563D51B9E0EDa5905f4ad4f9",
+				"depositTxHash": "0xdd24fe0e63d65baa0797056681d046113ee1b2e8fe5c3e5198a9291e1f27f752",
+				"depositAmountWei": "10000000000000000",
+				"deployVaultTxHash": "0xee9f1657d174a7f714b86e7bfd0a513f634b2af171eea58aeb5aa05f3b31634f",
+				"sweepNativeTxHash": "0x002124a07aae720689f2bc572f5be567e459b223c3c18a4d3e53268e8a6120fb",
+				"result": "0.01 ETH sent to the deposit vault before it was deployed; confirmed the vault correctly held it uncollectable until deployVault ran, then sweepNative moved the full balance to treasury. Confirmed via before/after balance checks. An earlier sweepNative attempt before deployVault (0x70b89bab235fbf7917577cbef3202837fe338d164d98d2eb0ca7d937379a08aa) was a manual test-sequencing mistake, not a product bug: calling a function on a codeless address is a silent EVM no-op (only 22400 gas used, no state change) -- not a vulnerability, since the real deployVault + sweepNative sequence behaved correctly."
+			}
 		},
 		{
 			"network": "nile",
@@ -50,7 +60,18 @@
 				"deployTxHash": "1ca13793ba7ba29cee2f00f4396cb349775a60d24b3aa958349dd9a1b8c39f90",
 				"result": "computeVaultAddress's offline prediction (0x41 prefix) exactly matched the real deployed vault address; confirmed via TronGrid wallet/getcontract returning the contract with origin_address equal to this factory and trx_hash equal to the deployVault call."
 			},
-			"note": "Deployed via TronWeb (Foundry cannot broadcast to the TVM). Deterministic-address derivation (0x41 prefix) cross-checked and confirmed -- see addressDerivationTest. Tronscan source verification (equivalent to Etherscan verify) still pending -- the Tronscan verification UI wasn't reachable from this environment; needs manual submission via nile.tronscan.org's contract verification page."
+			"note": "Deployed via TronWeb (Foundry cannot broadcast to the TVM). Deterministic-address derivation (0x41 prefix) cross-checked and confirmed -- see addressDerivationTest. Tronscan source verification (equivalent to Etherscan verify) still pending -- the Tronscan verification UI wasn't reachable from this environment; needs manual submission via nile.tronscan.org's contract verification page.",
+			"nativeSweepTest": {
+				"testPolicy": "TCcuM8kXvcpEK4a2obA5ryJchwGqChLyM6",
+				"testVault": "TVpA5LcxCeGXt1TE1yQPgTTxTe43grEMwN",
+				"testVaultHex": "41d9ac54500927e6ed69ce9e7046ef6b32c5ba0d9c",
+				"treasury": "TDQemqrzCeqE73FZfySsTTXPUzPUL1uBbz",
+				"depositAmountSun": 50000000,
+				"deployVaultTxHash": "3d12b4adc54fa5def40a1936061bc7dd3b15d4fb8d1d80bd5ab19cdc30387682",
+				"deployVaultEnergyUsed": 1636944,
+				"sweepNativeTxHash": "312aebea8d9a05527cedd834b57ed7cddc0026046b85553442b70f829852e140",
+				"result": "50 TRX sent to the deposit vault before it was deployed; deployVault succeeded once feeLimit was raised enough to cover the ~1.64M energy the CREATE2 deploy actually needs (an earlier attempt with feeLimit=1000 TRX capped energy at 1,000,000 and failed OUT_OF_ENERGY, burning the fee with no deploy -- a resourcing mistake, not a contract bug). sweepNative then moved the full 50 TRX to treasury. Confirmed via before/after balance checks on both vault and treasury via the raw TronGrid accounts endpoint."
+			}
 		},
 		{
 			"network": "ethereum",
