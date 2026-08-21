@@ -35,6 +35,16 @@
 				"deployVaultTxHash": "0xee9f1657d174a7f714b86e7bfd0a513f634b2af171eea58aeb5aa05f3b31634f",
 				"sweepNativeTxHash": "0x002124a07aae720689f2bc572f5be567e459b223c3c18a4d3e53268e8a6120fb",
 				"result": "0.01 ETH sent to the deposit vault before it was deployed; confirmed the vault correctly held it uncollectable until deployVault ran, then sweepNative moved the full balance to treasury. Confirmed via before/after balance checks. An earlier sweepNative attempt before deployVault (0x70b89bab235fbf7917577cbef3202837fe338d164d98d2eb0ca7d937379a08aa) was a manual test-sequencing mistake, not a product bug: calling a function on a codeless address is a silent EVM no-op (only 22400 gas used, no state change) -- not a vulnerability, since the real deployVault + sweepNative sequence behaved correctly."
+			},
+			"tokenSweepTest": {
+				"testToken": "0x8f01a7a59f7ab8a6a1c987444e9ba19360985559",
+				"testTokenNote": "MockERC20 (test/mocks/MockERC20.sol) deployed standalone as a throwaway 'tUSDT' for this test -- not part of the production contract set, mint() is unrestricted.",
+				"tokenDeployTxHash": "0xbe7fff0233698a150b19a61db95687029099c037332d41c6d9a39cc33a2c48a5",
+				"mintTxHash": "0xde692af70a3c3731b7de1e46d12a6b00f2e0b7c46785711b7560788c80cfa44e",
+				"mintAmountWei": "1000000000000000000000",
+				"setSupportedTokenTxHash": "0x8ef0d3433ebbb03c5ed1b7740b8dde9ab0ce04aa6d8617a387d380f9c4272407",
+				"sweepTxHash": "0xb87a921e9d6b58de0d5427cbef52837bc6d737f856024491856ee8654cd92f3c",
+				"result": "1000 tUSDT minted directly into the already-deployed vault (simulating a token deposit). owner.setSupportedToken() allowlisted the token on the policy; sweep(token, treasury, 0) then moved the full balance to treasury. Confirmed via balanceOf before/after on vault (0 -> unchanged) and treasury (0 -> 1000e18)."
 			}
 		},
 		{
@@ -71,6 +81,16 @@
 				"deployVaultEnergyUsed": 1636944,
 				"sweepNativeTxHash": "312aebea8d9a05527cedd834b57ed7cddc0026046b85553442b70f829852e140",
 				"result": "50 TRX sent to the deposit vault before it was deployed; deployVault succeeded once feeLimit was raised enough to cover the ~1.64M energy the CREATE2 deploy actually needs (an earlier attempt with feeLimit=1000 TRX capped energy at 1,000,000 and failed OUT_OF_ENERGY, burning the fee with no deploy -- a resourcing mistake, not a contract bug). sweepNative then moved the full 50 TRX to treasury. Confirmed via before/after balance checks on both vault and treasury via the raw TronGrid accounts endpoint."
+			},
+			"tokenSweepTest": {
+				"testToken": "TJVmWDAg9f4zwLrhEe8KwrwpTkNTF9CzaL",
+				"testTokenHex": "415d889defbd8d5e40e63a3ee6b30329f4ebe085c1",
+				"testTokenNote": "Same MockERC20 source as the Sepolia test, deployed standalone on Nile as a throwaway 'tUSDT' -- not part of the production contract set. A first deploy attempt from the low-balance deployer account (0x01fc44e2...) failed OUT_OF_ENERGY and burned ~37.9 TRX with no contract created; redeployed from the operator account, which had a sufficient TRX balance left over from the native-sweep test.",
+				"mintTxHash": "391afc0daad386d8e3e73e866f4864d75d2a441c1fb381f45f1945fb8d76b68e",
+				"mintAmountSun": "1000000000000000000000",
+				"setSupportedTokenTxHash": "d8fa876bd290989afb1ab95f006ba4f74978974c95a816a1aeca8c1abe30f6a0",
+				"sweepTxHash": "96c392dd770b404567b71271fceda092c4edcd4a173b5bb91062d97365d3f780",
+				"result": "1000 tUSDT minted directly into the already-deployed vault (simulating a token deposit). owner.setSupportedToken() allowlisted the token on the policy; sweep(token, treasury, 0) then moved the full balance to treasury. Confirmed via triggerconstantcontract balanceOf reads before/after on vault (0) and treasury (1000e18)."
 			}
 		},
 		{
