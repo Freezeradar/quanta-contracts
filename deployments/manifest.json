@@ -17,7 +17,15 @@
 			"bytecodeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
 			"deployedAt": "2026-08-21T22:02:39Z",
 			"verifiedAt": "2026-08-21T22:08:42Z",
-			"note": "Etherscan-verified (source matches deployed bytecode). Deterministic-address cross-check (computeVaultAddress vs. a real deployed vault) not yet performed -- see the Phase 1 completion test in the plan."
+			"addressDerivationVerified": true,
+			"addressDerivationTest": {
+				"testPolicy": "0x1111111111111111111111111111111111111111",
+				"index": 0,
+				"predictedVault": "0xDF024572089407b78b95E7fCAd90EC91Cb518d3f",
+				"deployTxHash": "0xc10042ed464f57e331adc2420ddc0d74b5523db021641d83ab2f34a95e0e9730",
+				"result": "computeVaultAddress's offline prediction exactly matched the real deployed vault address; confirmed via cast code returning real bytecode at the predicted address."
+			},
+			"note": "Etherscan-verified (source matches deployed bytecode). Deterministic-address derivation cross-checked and confirmed -- see addressDerivationTest."
 		},
 		{
 			"network": "nile",
@@ -33,7 +41,16 @@
 			"explorerUrl": "https://nile.tronscan.org/#/contract/TGKAtkBczajDSAYgixD3rT9AzC1Quj8356",
 			"bytecodeHash": null,
 			"deployedAt": "2026-08-21T22:02:39Z",
-			"note": "Deployed via TronWeb (Foundry cannot broadcast to the TVM). TVM CREATE2 address derivation (0x41 prefix) has not yet been cross-checked against a real deployed vault under this factory -- required before this entry can move past 'deployed_unverified'. See the Phase 1 completion test in the plan. Tronscan source verification (equivalent to Etherscan verify) also still pending."
+			"addressDerivationVerified": true,
+			"addressDerivationTest": {
+				"testPolicy": "TLsV52sRDL79HXGGm9yzwKibb6BeruhUzy",
+				"index": 0,
+				"predictedVault": "TUXTmcQsxpj9UvMnVxpk2hyJMELyftBfxm",
+				"predictedVaultHex": "41cb8be71814f5f7c287685498dd9be90bad520168",
+				"deployTxHash": "1ca13793ba7ba29cee2f00f4396cb349775a60d24b3aa958349dd9a1b8c39f90",
+				"result": "computeVaultAddress's offline prediction (0x41 prefix) exactly matched the real deployed vault address; confirmed via TronGrid wallet/getcontract returning the contract with origin_address equal to this factory and trx_hash equal to the deployVault call."
+			},
+			"note": "Deployed via TronWeb (Foundry cannot broadcast to the TVM). Deterministic-address derivation (0x41 prefix) cross-checked and confirmed -- see addressDerivationTest. Tronscan source verification (equivalent to Etherscan verify) still pending -- the Tronscan verification UI wasn't reachable from this environment; needs manual submission via nile.tronscan.org's contract verification page."
 		},
 		{
 			"network": "ethereum",
