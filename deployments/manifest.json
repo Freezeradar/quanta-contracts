@@ -7,16 +7,17 @@
 			"network": "sepolia",
 			"chainId": 11155111,
 			"kind": "testnet",
-			"status": "deployed_unverified",
+			"status": "verified",
 			"create2Prefix": "0xff",
 			"factory": "0x7743268cBc1E159844eE6EEffC7080e0048EC59a",
 			"deployBlock": 11538797,
 			"deployTxHash": "0x0f01801e49ddb915d1b9dee91fbf3399f64c09840cdd01fda46cc46172ef2446",
-			"verified": false,
-			"explorerUrl": "https://sepolia.etherscan.io/address/0x7743268cBc1E159844eE6EEffC7080e0048EC59a",
+			"verified": true,
+			"explorerUrl": "https://sepolia.etherscan.io/address/0x7743268cBc1E159844eE6EEffC7080e0048EC59a#code",
 			"bytecodeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
 			"deployedAt": "2026-08-21T22:02:39Z",
-			"note": "Deployed but not yet Etherscan-verified -- forge verify-contract requires ETHERSCAN_API_KEY, not yet provided. Deterministic-address cross-check (computeVaultAddress vs. a real deployed vault) not yet performed -- see the Phase 1 completion test in the plan."
+			"verifiedAt": "2026-08-21T22:08:42Z",
+			"note": "Etherscan-verified (source matches deployed bytecode). Deterministic-address cross-check (computeVaultAddress vs. a real deployed vault) not yet performed -- see the Phase 1 completion test in the plan."
 		},
 		{
 			"network": "nile",
