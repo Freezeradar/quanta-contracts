@@ -262,6 +262,16 @@ async function evmDrainAll(args) {
 				args: [policy, index],
 			});
 			console.log(`[${index}] deploy tx: ${deployHash}`);
+			// Must wait for the deploy to actually confirm before withdrawing:
+			// otherwise the withdraw call below gets its gas estimated against
+			// stale pre-deploy state (vault still looks codeless), and if both
+			// land in the same block it reverts out-of-gas against the now-real
+			// bytecode instead of succeeding.
+			const deployReceipt = await client.waitForTransactionReceipt({ hash: deployHash });
+			if (deployReceipt.status !== "success") {
+				console.log(`[${index}] deploy tx failed, skipping withdraw for this vault`);
+				continue;
+			}
 			deployed = true;
 		}
 
@@ -305,6 +315,21 @@ async function tronClient(rpcUrl, privateKeyHex) {
 
 function tronAbiFunction(abi, name) {
 	return abi.find((f) => f.type === "function" && f.name === name);
+}
+
+// TRON has no eth_estimateGas equivalent, but the same race exists: if a
+// withdraw is submitted right after a deploy without waiting for the deploy
+// to actually confirm, it can execute against an address TronGrid still
+// reports as codeless and fail. Poll until the deploy's receipt is in and
+// confirm it actually succeeded before touching the vault it created.
+async function waitForTronConfirmation(tronWeb, txID, { timeoutMs = 30000, intervalMs = 3000 } = {}) {
+	const deadline = Date.now() + timeoutMs;
+	while (Date.now() < deadline) {
+		const info = await tronWeb.trx.getTransactionInfo(txID);
+		if (info && info.receipt) return info;
+		await new Promise((resolve) => setTimeout(resolve, intervalMs));
+	}
+	throw new Error(`Timed out waiting for confirmation of ${txID}`);
 }
 
 async function tronDerive(args) {
@@ -423,6 +448,11 @@ async function tronDrainAll(args) {
 			console.log(`[${index}] ${address} — undeployed but holds funds, deploying via public factory...`);
 			const tx = await factoryContract.deployVault(policy, index).send();
 			console.log(`[${index}] deploy tx: ${tx}`);
+			const info = await waitForTronConfirmation(senderTron, tx);
+			if (info.receipt.result && info.receipt.result !== "SUCCESS") {
+				console.log(`[${index}] deploy tx failed (${info.receipt.result}), skipping withdraw for this vault`);
+				continue;
+			}
 			deployed = true;
 		}
 

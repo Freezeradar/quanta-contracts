@@ -60,6 +60,27 @@
 				"cancelRecoveryTxHash": "0x2f4b8ca03ee6532006f6731c43933ec20f69dd22ebf85dda1a9af93d2eeeb49a",
 				"result": "proposeRecovery correctly snapshotted policy.backupWallet() and set a 48h timelock. An immediate executeRecovery attempt reverted with RecoveryTimelockNotElapsed on the real deployed contract, not just in the Foundry test suite. A non-owner (operator) cancelRecovery attempt reverted with NotOwner; the actual owner's cancelRecovery succeeded and cleared pendingRecovery. Full post-timelock successful execution is not re-tested live (48h wait is impractical on a live testnet run) -- that path is already covered by the Foundry invariant suite using time-warp cheatcodes; this live test's purpose was only to confirm the deployed bytecode's guards behave identically to the test suite, which they do."
 			},
+			"zeroriskctlIndependentExitTest": {
+				"scope": "cli/zeroriskctl.mjs run against live Sepolia contracts with no FreezeRadar backend/service involved at any point -- this is the plan's single most critical test: the customer's exit path if FreezeRadar disappears entirely.",
+				"scanCommandConfirmed": "zeroriskctl scan correctly reported deployed=true/false per vault and exact native/token balances across indices 0-4, including the undeployed index-3 vault holding 500000000000000 wei.",
+				"bugFound": {
+					"description": "drain-all's deploy-then-withdraw sequence had a race condition: it called deployVault and then immediately called ownerWithdrawNative without waiting for the deploy to confirm. viem's gas estimation for the withdraw ran against the still-pending (codeless) state, producing an under-estimated gas limit; when both transactions landed in the same block, the withdraw executed against the now-real bytecode and reverted out-of-gas.",
+					"discoveredTxHashes": {
+						"deployTxHash": "0x5331378d54a78b390822649a293d3a5fcec5c1bd76d25463734f8edd6a723089",
+						"failedWithdrawTxHash": "0xf37db5b0da3d5a12cf9311953c0829c7c5c402383d0c4e367949094080e77b90",
+						"failedWithdrawStatus": "reverted (status 0), gasUsed 22915 -- both txs in block 11539096, deploy at index 119 / withdraw at index 120"
+					},
+					"impact": "Hit exactly the scenario the tool exists to handle: an undeployed vault holding funds. The funds were not lost (still sat in the vault, recoverable via a separate withdraw call once the vault was confirmed deployed -- done manually via `zeroriskctl withdraw`, tx 0x5d7ffc557b6964e8e5342668cc2b5b13e33a94a8cc51df5e2aac71b252402de8), but drain-all's core promise -- one command safely drains everything including undeployed vaults -- did not hold without this fix.",
+					"fix": "Added a wait for the deploy transaction's confirmed receipt before proceeding to withdraw, on both chains: client.waitForTransactionReceipt() on the EVM path, and a new waitForTronConfirmation() polling helper (poll wallet/getTransactionInfo until a receipt exists) on the TRON path, since TRON has no gas-estimation step but the identical race exists.",
+					"fixVerifiedTxHashes": {
+						"depositTxHash": "0x1a38019139233ba3514bddced12026152dd5fa999794a60d3752f7ac115e22d9",
+						"deployTxHash": "0x7f4020ec3087d2618b4a080c07d600a25ccfcef3bf5f430b10ce4e5528360599",
+						"withdrawTxHash": "0xbf0822c5f61367535c5a980818e8ec824c5d9262459d45fb6a86770d679d3f4a",
+						"withdrawStatus": "success, gasUsed 41003 -- correctly estimated against real deployed bytecode this time"
+					},
+					"tronFixNotIndependentlyRerun": "The TRON-side fix (waitForTronConfirmation) mirrors the same logic verified on EVM but has not yet been separately exercised on live Nile -- deferred along with the rest of the Nile hierarchy test until the faucet's daily TRX limit resets."
+				}
+			},
 			"tokenSweepTest": {
 				"testToken": "0x8f01a7a59f7ab8a6a1c987444e9ba19360985559",
 				"testTokenNote": "MockERC20 (test/mocks/MockERC20.sol) deployed standalone as a throwaway 'tUSDT' for this test -- not part of the production contract set, mint() is unrestricted.",
