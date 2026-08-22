@@ -305,16 +305,42 @@ async function evmDrainAll(args) {
 // transaction construction/signing differs, which is what TronWeb handles.
 // ---------------------------------------------------------------------
 
+// TRON zero address (T-encoding of 20 zero bytes) — used as a placeholder
+// "owner_address" for read-only calls with no key. TronGrid's
+// triggerconstantcontract requires SOME owner_address even for pure views
+// that never read msg.sender, so derive/scan (which intentionally need no
+// key, per the CLI's own --help) would otherwise fail with
+// "owner_address isn't set".
+const TRON_ZERO_ADDRESS = "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb";
+
+// tronweb's default feeLimit (when .send() is called with no options) is far
+// too low for these calls -- a vault deploy alone needs ~1.64M energy
+// (~164 TRX at the standard 100 sun/energy burn rate). Every write in this
+// file uses one generous shared cap; underlying energy actually consumed is
+// what gets charged, so this only bounds the worst case, it doesn't spend it.
+const TRON_FEE_LIMIT = 300_000_000; // 300 TRX
+
 async function tronClient(rpcUrl, privateKeyHex) {
 	const { TronWeb } = await import("tronweb");
-	return new TronWeb({
+	const tronWeb = new TronWeb({
 		fullHost: rpcUrl,
 		privateKey: privateKeyHex ? privateKeyHex.replace(/^0x/, "") : undefined,
 	});
+	if (!privateKeyHex) tronWeb.setAddress(TRON_ZERO_ADDRESS);
+	return tronWeb;
 }
 
 function tronAbiFunction(abi, name) {
 	return abi.find((f) => f.type === "function" && f.name === name);
+}
+
+// tronweb's contract().call() returns single-value outputs as an
+// array-like object with the ABI's output name ALSO attached as a property
+// (e.g. ['0x41...', vault: '0x41...']) rather than a plain string. Passing
+// that whole object to address.fromHex() doesn't throw -- it just silently
+// returns the object unchanged, producing a garbage "address" downstream.
+function unwrapAddress(result) {
+	return Array.isArray(result) ? result[0] : result;
 }
 
 // TRON has no eth_estimateGas equivalent, but the same race exists: if a
@@ -322,7 +348,7 @@ function tronAbiFunction(abi, name) {
 // to actually confirm, it can execute against an address TronGrid still
 // reports as codeless and fail. Poll until the deploy's receipt is in and
 // confirm it actually succeeded before touching the vault it created.
-async function waitForTronConfirmation(tronWeb, txID, { timeoutMs = 30000, intervalMs = 3000 } = {}) {
+async function waitForTronConfirmation(tronWeb, txID, { timeoutMs = 60000, intervalMs = 3000 } = {}) {
 	const deadline = Date.now() + timeoutMs;
 	while (Date.now() < deadline) {
 		const info = await tronWeb.trx.getTransactionInfo(txID);
@@ -338,7 +364,7 @@ async function tronDerive(args) {
 	const policy = requireArg(args, "policy");
 	const contract = await tronWeb.contract(FACTORY_ABI, factory);
 	for (const index of indexRange(args)) {
-		const address = await contract.computeVaultAddress(policy, index).call();
+		const address = unwrapAddress(await contract.computeVaultAddress(policy, index).call());
 		console.log(`${index}\t${tronWeb.address.fromHex(address)}`);
 	}
 }
@@ -352,7 +378,7 @@ async function tronScan(args) {
 	const report = [];
 
 	for (const index of indexRange(args)) {
-		const addressHex = await factoryContract.computeVaultAddress(policy, index).call();
+		const addressHex = unwrapAddress(await factoryContract.computeVaultAddress(policy, index).call());
 		const address = tronWeb.address.fromHex(addressHex);
 		const deployed = await factoryContract.isDeployed(policy, index).call();
 		const nativeBalance = await tronWeb.trx.getBalance(address);
@@ -381,7 +407,7 @@ async function tronDeploy(args) {
 	const tronWeb = await tronClient(rpc, key);
 	const contract = await tronWeb.contract(FACTORY_ABI, factory);
 	console.log(`Deploying vault index ${index} under policy ${policy} on TRON...`);
-	const tx = await contract.deployVault(policy, index).send();
+	const tx = await contract.deployVault(policy, index).send({ feeLimit: TRON_FEE_LIMIT });
 	console.log(`tx: ${tx}`);
 }
 
@@ -399,13 +425,13 @@ async function tronWithdraw(args) {
 	if (token === "native") {
 		const amount = amountArg === "max" ? await tronWeb.trx.getBalance(vault) : amountArg;
 		console.log(`Withdrawing ${amount} sun native from ${vault} to ${to}...`);
-		const tx = await vaultContract.ownerWithdrawNative(to, amount).send();
+		const tx = await vaultContract.ownerWithdrawNative(to, amount).send({ feeLimit: TRON_FEE_LIMIT });
 		console.log(`tx: ${tx}`);
 	} else {
 		const tokenContract = await tronWeb.contract(ERC20_ABI, token);
 		const amount = amountArg === "max" ? await tokenContract.balanceOf(vault).call() : amountArg;
 		console.log(`Withdrawing ${amount} of ${token} from ${vault} to ${to}...`);
-		const tx = await vaultContract.ownerWithdraw(token, to, amount).send();
+		const tx = await vaultContract.ownerWithdraw(token, to, amount).send({ feeLimit: TRON_FEE_LIMIT });
 		console.log(`tx: ${tx}`);
 	}
 }
@@ -424,7 +450,7 @@ async function tronDrainAll(args) {
 	const factoryContract = await senderTron.contract(FACTORY_ABI, factory);
 
 	for (const index of indexRange(args)) {
-		const addressHex = await factoryContract.computeVaultAddress(policy, index).call();
+		const addressHex = unwrapAddress(await factoryContract.computeVaultAddress(policy, index).call());
 		const address = senderTron.address.fromHex(addressHex);
 		let deployed = await factoryContract.isDeployed(policy, index).call();
 		const nativeBalance = BigInt(await senderTron.trx.getBalance(address));
@@ -446,7 +472,7 @@ async function tronDrainAll(args) {
 
 		if (!deployed) {
 			console.log(`[${index}] ${address} — undeployed but holds funds, deploying via public factory...`);
-			const tx = await factoryContract.deployVault(policy, index).send();
+			const tx = await factoryContract.deployVault(policy, index).send({ feeLimit: TRON_FEE_LIMIT });
 			console.log(`[${index}] deploy tx: ${tx}`);
 			const info = await waitForTronConfirmation(senderTron, tx);
 			if (info.receipt.result && info.receipt.result !== "SUCCESS") {
@@ -458,12 +484,12 @@ async function tronDrainAll(args) {
 
 		const vaultContract = await ownerTron.contract(VAULT_ABI, address);
 		if (nativeBalance > 0n) {
-			const tx = await vaultContract.ownerWithdrawNative(destination, nativeBalance.toString()).send();
+			const tx = await vaultContract.ownerWithdrawNative(destination, nativeBalance.toString()).send({ feeLimit: TRON_FEE_LIMIT });
 			console.log(`[${index}] native withdraw tx: ${tx} (${nativeBalance} sun)`);
 		}
 		for (const [token, balance] of Object.entries(tokenBalances)) {
 			if (balance > 0n) {
-				const tx = await vaultContract.ownerWithdraw(token, destination, balance.toString()).send();
+				const tx = await vaultContract.ownerWithdraw(token, destination, balance.toString()).send({ feeLimit: TRON_FEE_LIMIT });
 				console.log(`[${index}] token withdraw tx: ${tx} (${token}: ${balance})`);
 			}
 		}

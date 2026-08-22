@@ -136,6 +136,52 @@
 				"setSupportedTokenTxHash": "d8fa876bd290989afb1ab95f006ba4f74978974c95a816a1aeca8c1abe30f6a0",
 				"sweepTxHash": "96c392dd770b404567b71271fceda092c4edcd4a173b5bb91062d97365d3f780",
 				"result": "1000 tUSDT minted directly into the already-deployed vault (simulating a token deposit). owner.setSupportedToken() allowlisted the token on the policy; sweep(token, treasury, 0) then moved the full balance to treasury. Confirmed via triggerconstantcontract balanceOf reads before/after on vault (0) and treasury (1000e18)."
+			},
+			"hierarchySweepTest": {
+				"weeklyVault": "TQLvKw2qLZt3TEvjrgiVmJc1ARWgZvVSyV",
+				"weeklyVaultIndex": 1,
+				"monthlyVault": "TPN1nxfntNtMEiDwac4TL1PpWUW13XarCd",
+				"monthlyVaultIndex": 2,
+				"siblingSweepDepositToWeeklyTxHash": "977ecd73630e8827b2eabebc93647c617cbd066d112937f0fa831461a8803745",
+				"deployWeeklyVaultTxHash": "0b876854202dd73d0ff45221ae2454353a04a6ba9ecfc759ec2fa3b4d8dc677a",
+				"weeklyToTreasurySweepTxHash": "dc8558f9eaf4559f936c378725f7e52bf8f83517f4d420bea18a7a14c7f5ec7c",
+				"siblingSweepWeeklyToMonthlyTxHash": "090f14496ecadd8bca1bb01aadc27cf5f1f08ed360b8a8d6c5f2a799ab6d4a69",
+				"deployMonthlyVaultTxHash": "e998d84895fc31ba07010efb68df5dbf14ca74976094c5093cb65403524d4296",
+				"monthlyToTreasurySweepTxHash": "749b26ddc0e2311bda8a4b1880c7de2a54b4f61a1b0925b2ca9db2df2524c3f3",
+				"result": "Full deposit -> weekly -> monthly -> treasury hierarchy confirmed on Nile, mirroring the Sepolia result: sweepNative(to, siblingIndex) correctly moved TRX into undeployed sibling vaults at both hops, each was then deployed on first use and swept onward. Treasury balance increased by exactly the swept amount at each step (5 -> 35 -> 55 TRX)."
+			},
+			"recoveryTest": {
+				"vault": "TVpA5LcxCeGXt1TE1yQPgTTxTe43grEMwN",
+				"asset": "native (address(0))",
+				"proposeRecoveryTxHash": "e83447806a06f5be0fd355a8f01a0868517354e017e092f93ca61d6127d7fbdc",
+				"snapshotDestination": "TU5DkfGzUpQZv31Y8MxWy4ot8TQQAG54XF",
+				"prematureExecuteRecoveryTxHash": "a49549e43f43fe8185e27eb217c8ef61469212ebe74dcb376f365be8ceb359c1",
+				"prematureExecuteRecoveryResult": "REVERT (RecoveryTimelockNotElapsed) -- confirmed via wallet/gettransactioninfobyid, not just tronweb's local .send() promise resolving (tronweb's default .send() does not wait for or surface on-chain revert, so a naive try/catch around it falsely read as success at first; this is worth flagging as a footgun for anyone else scripting against tronweb)",
+				"nonOwnerCancelRecoveryTxHash": "51eb267b36523bf34c83cdb0b74528597c8e7299f6c6947460cec39d10f72da6",
+				"nonOwnerCancelRecoveryResult": "REVERT (NotOwner), confirmed the same way",
+				"ownerCancelRecoveryTxHash": "f17fb1efc2db3dcd58c92ecca1af44d3bfe2b19b2f916f0cc721072dd89cf468",
+				"result": "Guardian recovery guards confirmed identical to Sepolia on the real Nile-deployed contract: timelock rejection and owner-only cancellation both hold. Full post-timelock execution not re-tested live for the same reason as Sepolia (48h wait) -- covered by the Foundry invariant suite."
+			},
+			"zeroriskctlTronBugs": {
+				"scope": "Independently exercising cli/zeroriskctl.mjs's TRON path for the first time (it had only been used on EVM so far) surfaced three real bugs, all now fixed and re-verified live on Nile. None were contract bugs -- all were in the CLI's TRON integration.",
+				"bug1_missingReadContext": {
+					"description": "tronClient() never set an address on the TronWeb instance when no private key was given. derive and scan are documented as needing no key at all, but TronGrid's triggerconstantcontract requires SOME owner_address even for pure view calls -- so both commands failed outright with 'owner_address isn't set' before any real testing.",
+					"fix": "tronClient() now calls tronWeb.setAddress() with the well-known TRON zero address when no private key is supplied, giving read-only calls a context without implying any real signer."
+				},
+				"bug2_addressUnwrap": {
+					"description": "computeVaultAddress(...).call() returns tronweb's hybrid array/named-property object (e.g. ['0x41...', vault: '0x41...']), not a plain string. tronDerive, tronScan, and tronDrainAll all passed this whole object straight to address.fromHex(), which does not throw on the wrong type -- it silently returns the object unchanged. In tronDerive this would have printed garbage instead of an address; in tronScan/tronDrainAll it surfaced as a hard 'Invalid address provided' failure inside trx.getBalance().",
+					"fix": "Added an unwrapAddress() helper (returns result[0] when the result is array-like) and applied it at all three call sites before ever treating the value as an address string."
+				},
+				"bug3_missingFeeLimit": {
+					"description": "None of the six TRON .send() calls (tronDeploy, tronWithdraw x2, tronDrainAll's deploy + withdraw x2) specified a feeLimit, so tronweb fell back to its low default. A real vault deploy needs ~1.64M energy (~164 TRX); withdraw needs much less but still more than the default covers. Both deploy and withdraw failed OUT_OF_ENERGY in live testing, burning real TRX fee with no effect -- funds were never at risk (still sat recoverably in the vault) but drain-all did not complete without operator intervention.",
+					"fix": "Added a single shared TRON_FEE_LIMIT = 300 TRX constant, generous enough to cover the heaviest call (deploy) with margin, applied to all six .send() sites. feeLimit only bounds the worst case; actual energy consumed is what's charged."
+				},
+				"verification": "After all three fixes: zeroriskctl derive and scan both ran correctly on Nile with zero private keys, using only --rpc/--factory/--policy (scan correctly reported index 0 deployed with 10 TRX, index 3 undeployed with 15 TRX). zeroriskctl drain-all --chain tron then correctly withdrew both -- including deploying the undeployed index-3 vault first -- with every transaction confirmed SUCCESS via wallet/gettransactioninfobyid, and the backup destination receiving the full 25 TRX (10 + 15) across both vaults.",
+				"verificationTxHashes": {
+					"index0WithdrawTxHash": "d056a3b9784d486bbd1918a81607e8ecae2a9c0c05ffbc9783256d36457ef381",
+					"index3DeployTxHash": "ddecdbcbfb13c0e8d0f6bc0c5652f87e525cb080e1585f2cf05cd61f6d65cdc9",
+					"index3WithdrawTxHash": "1f4341ae3c1ea72acec42c5b49ff3c138e40c112c5a564ff67161358ef04c8ad"
+				}
 			}
 		},
 		{
