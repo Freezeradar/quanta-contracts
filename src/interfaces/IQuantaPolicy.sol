@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.24;
 
-interface IZeroRiskPolicy {
+interface IQuantaPolicy {
     function owner() external view returns (address);
     function operator() external view returns (address);
     function treasury() external view returns (address);
     function backupWallet() external view returns (address);
     function swapEnabled() external view returns (bool);
 
-    /// @notice True for the treasury, the backup wallet, or any address the
+    /// @notice True for the treasury, or any address the
     ///         owner has explicitly allowlisted through the timelocked
     ///         propose/commit flow. Does NOT cover sibling vaults — see
     ///         {isSiblingVault}, which is checked separately by the vault.

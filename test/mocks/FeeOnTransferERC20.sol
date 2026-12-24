@@ -4,7 +4,7 @@ pragma solidity 0.8.24;
 import {ERC20} from "openzeppelin-contracts/token/ERC20/ERC20.sol";
 
 /// @notice Deducts `feeBps` from every transfer. The recipient receives less
-///         than the sender sent — exercises that {ZeroRiskVault-sweep} moves
+///         than the sender sent — exercises that {QuantaVault-sweep} moves
 ///         "whatever balance actually sits here" rather than assuming
 ///         amount-in equals amount-out.
 contract FeeOnTransferERC20 is ERC20 {

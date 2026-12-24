@@ -1,33 +1,36 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.24;
 
-import {IZeroRiskVaultFactory} from "./interfaces/IZeroRiskVaultFactory.sol";
+import {IERC20} from "openzeppelin-contracts/token/ERC20/IERC20.sol";
+import {IQuantaVault} from "./interfaces/IQuantaVault.sol";
+import {IQuantaVaultFactory} from "./interfaces/IQuantaVaultFactory.sol";
 
-/// @title ZeroRiskPolicy
+/// @title QuantaPolicy
 /// @notice Per-tenant custody policy. Vaults hold no state of their own and
 ///         always defer to this contract for authorization decisions.
-/// @dev Immutable, non-upgradeable, one instance per Zero Risk tenant per
-///      chain. The core asymmetry: destination ADDITIONS and operator
+/// @dev Non-upgradeable, one instance per Quanta tenant per chain, created
+///      and initialized in one transaction by {QuantaVaultFactory}. The core asymmetry: destination ADDITIONS and operator
 ///      ROTATION are timelocked (24h) because they are how an attacker would
 ///      try to redirect future sweeps; destination REMOVAL and operator
 ///      REVOCATION are instant, with no timelock, because in an incident a
 ///      delay is the danger, not the safeguard.
 ///
 ///      `owner` holds ultimate, un-timelocked authority via
-///      {ZeroRiskVault-ownerWithdraw} — this contract cannot and does not
+///      {QuantaVault-ownerWithdraw} — this contract cannot and does not
 ///      try to add a delay there. Enterprise tenants should set `owner` to a
 ///      Safe multisig, not rely on this contract to gate that key.
-contract ZeroRiskPolicy {
+contract QuantaPolicy {
     uint64 public constant DESTINATION_TIMELOCK = 24 hours;
     uint64 public constant OPERATOR_TIMELOCK = 24 hours;
 
     address public owner;
+    address public pendingOwner;
     address public treasury;
     address public backupWallet;
     address public operator;
     bool public swapEnabled;
 
-    IZeroRiskVaultFactory public immutable factory;
+    IQuantaVaultFactory public immutable factory;
 
     mapping(address destination => bool allowed) public allowedDestination;
     mapping(address token => bool supported) public supportedToken;
@@ -56,6 +59,7 @@ contract ZeroRiskPolicy {
 
     PendingOperator public pendingOperatorChange;
 
+    event OwnershipTransferStarted(address indexed owner, address indexed pendingOwner);
     event OwnerTransferred(address indexed previousOwner, address indexed newOwner);
     event DestinationProposed(address indexed destination, uint64 executableAt);
     event DestinationProposalCanceled(address indexed destination);
@@ -72,38 +76,104 @@ contract ZeroRiskPolicy {
     event SwapEnabledSet(bool enabled);
 
     error NotOwner();
+    error NotPendingOwner();
     error ZeroAddress();
     error NoPendingChange();
     error TimelockNotElapsed(uint64 executableAt);
     error DestinationAlreadyAllowed();
+    error NotFactory();
+    error AlreadyInitialized();
+    error OperatorCannotHoldFunds();
+    error BackupIsOwner();
+    error NothingToWithdraw(uint256 index, address token);
 
     modifier onlyOwner() {
         if (msg.sender != owner) revert NotOwner();
         _;
     }
 
-    constructor(
+    /// @dev Runs once, for the implementation every policy points to. `factory`
+    ///      is immutable, so all policies share it. The implementation itself is
+    ///      never initialized and only the factory could do so.
+    constructor(IQuantaVaultFactory factory_) {
+        if (address(factory_) == address(0)) revert ZeroAddress();
+        factory = factory_;
+    }
+
+    function initialize(
         address owner_,
         address treasury_,
         address backupWallet_,
         address operator_,
-        IZeroRiskVaultFactory factory_
-    ) {
-        if (
-            owner_ == address(0) || treasury_ == address(0) || backupWallet_ == address(0) || operator_ == address(0)
-                || address(factory_) == address(0)
-        ) {
+        address[] calldata supportedTokens_
+    ) external {
+        if (msg.sender != address(factory)) revert NotFactory();
+        if (owner != address(0)) revert AlreadyInitialized();
+        if (owner_ == address(0) || treasury_ == address(0) || backupWallet_ == address(0) || operator_ == address(0))
+        {
             revert ZeroAddress();
         }
+        // Recovery exists for a lost owner key; the same key twice is none.
+        if (backupWallet_ == owner_) revert BackupIsOwner();
+        _requireNotOperator(operator_, owner_);
+        _requireNotOperator(operator_, treasury_);
+        _requireNotOperator(operator_, backupWallet_);
+
         owner = owner_;
         treasury = treasury_;
         backupWallet = backupWallet_;
         operator = operator_;
-        factory = factory_;
-
         emit OwnerTransferred(address(0), owner_);
         emit TreasuryBackupCommitted(treasury_, backupWallet_);
         emit OperatorChangeCommitted(operator_);
+
+        for (uint256 i = 0; i < supportedTokens_.length; i++) {
+            _setSupportedToken(supportedTokens_[i], true);
+        }
+    }
+
+    /// @dev What "FreezeRadar never holds your funds" means in code: the
+    ///      automation key can never be the owner or a place money goes to.
+    function _requireNotOperator(address operator_, address wallet) private pure {
+        if (operator_ == wallet) revert OperatorCannotHoldFunds();
+    }
+
+    function _requireOperatorHoldsNothing(address operator_) private view {
+        _requireNotOperator(operator_, owner);
+        _requireNotOperator(operator_, treasury);
+        _requireNotOperator(operator_, backupWallet);
+        if (allowedDestination[operator_]) revert OperatorCannotHoldFunds();
+    }
+
+    // ---------------------------------------------------------------------
+    // Owner exit across many vaults in one transaction
+    // ---------------------------------------------------------------------
+
+    struct Withdrawal {
+        uint256 index;
+        /// @dev address(0) for the native coin.
+        address token;
+        address to;
+        /// @dev 0 takes everything the vault has of it.
+        uint256 amount;
+    }
+
+    /// @notice Takes money out of any number of vaults with one signature,
+    ///         deploying the ones that do not exist yet. Used to return a payment
+    ///         to its sender, and to leave with everything at once.
+    /// @dev All or nothing: if one token refuses (its issuer froze that vault),
+    ///      leave that entry out. The other vaults are not affected by it.
+    function withdrawFromVaults(Withdrawal[] calldata withdrawals) external onlyOwner {
+        for (uint256 i = 0; i < withdrawals.length; i++) {
+            Withdrawal calldata w = withdrawals[i];
+            IQuantaVault vault = IQuantaVault(factory.deployVault(address(this), w.index));
+            bool native = w.token == address(0);
+            uint256 amount = w.amount;
+            if (amount == 0) amount = native ? address(vault).balance : IERC20(w.token).balanceOf(address(vault));
+            if (amount == 0) revert NothingToWithdraw(w.index, w.token);
+            if (native) vault.ownerWithdrawNative(w.to, amount);
+            else vault.ownerWithdraw(w.token, w.to, amount);
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -113,6 +183,7 @@ contract ZeroRiskPolicy {
     function proposeDestination(address destination) external onlyOwner {
         if (destination == address(0)) revert ZeroAddress();
         if (allowedDestination[destination]) revert DestinationAlreadyAllowed();
+        _requireNotOperator(operator, destination);
         uint64 executableAt = uint64(block.timestamp) + DESTINATION_TIMELOCK;
         pendingDestination[destination] = PendingDestination(executableAt, true);
         emit DestinationProposed(destination, executableAt);
@@ -122,6 +193,7 @@ contract ZeroRiskPolicy {
         PendingDestination memory p = pendingDestination[destination];
         if (!p.exists) revert NoPendingChange();
         if (block.timestamp < p.executableAt) revert TimelockNotElapsed(p.executableAt);
+        _requireNotOperator(operator, destination);
         delete pendingDestination[destination];
         allowedDestination[destination] = true;
         emit DestinationAdded(destination);
@@ -147,6 +219,8 @@ contract ZeroRiskPolicy {
 
     function proposeDestinations(address treasury_, address backupWallet_) external onlyOwner {
         if (treasury_ == address(0) || backupWallet_ == address(0)) revert ZeroAddress();
+        _requireNotOperator(operator, treasury_);
+        _requireNotOperator(operator, backupWallet_);
         uint64 executableAt = uint64(block.timestamp) + DESTINATION_TIMELOCK;
         pendingTreasuryBackup = PendingTreasuryBackup(treasury_, backupWallet_, executableAt, true);
         emit TreasuryBackupProposed(treasury_, backupWallet_, executableAt);
@@ -161,13 +235,15 @@ contract ZeroRiskPolicy {
     /// @dev Emits {TreasuryBackupCommitted} which the off-chain consolidation
     ///      engine watches to invalidate and re-propose any pending recovery
     ///      whose snapshot destination no longer matches. On-chain,
-    ///      {ZeroRiskVault-executeRecovery} independently re-checks the
+    ///      {QuantaVault-executeRecovery} independently re-checks the
     ///      snapshot against the live `backupWallet` at execution time, so
     ///      correctness never depends on the off-chain watcher noticing.
     function commitDestinations() external onlyOwner {
         PendingTreasuryBackup memory p = pendingTreasuryBackup;
         if (!p.exists) revert NoPendingChange();
         if (block.timestamp < p.executableAt) revert TimelockNotElapsed(p.executableAt);
+        _requireNotOperator(operator, p.treasury); // the operator may have changed since
+        _requireNotOperator(operator, p.backupWallet);
         treasury = p.treasury;
         backupWallet = p.backupWallet;
         delete pendingTreasuryBackup;
@@ -184,6 +260,7 @@ contract ZeroRiskPolicy {
 
     function proposeOperator(address operator_) external onlyOwner {
         if (operator_ == address(0)) revert ZeroAddress();
+        _requireOperatorHoldsNothing(operator_);
         uint64 executableAt = uint64(block.timestamp) + OPERATOR_TIMELOCK;
         pendingOperatorChange = PendingOperator(operator_, executableAt, true);
         emit OperatorChangeProposed(operator_, executableAt);
@@ -199,6 +276,7 @@ contract ZeroRiskPolicy {
         PendingOperator memory p = pendingOperatorChange;
         if (!p.exists) revert NoPendingChange();
         if (block.timestamp < p.executableAt) revert TimelockNotElapsed(p.executableAt);
+        _requireOperatorHoldsNothing(p.operator); // the wallets may have changed since
         operator = p.operator;
         delete pendingOperatorChange;
         emit OperatorChangeCommitted(p.operator);
@@ -215,14 +293,25 @@ contract ZeroRiskPolicy {
 
     // ---------------------------------------------------------------------
     // Owner transfer — no timelock. `owner` already holds ultimate authority
-    // via ownerWithdraw; gating this setter further would be theatre, not
-    // safety. Enterprise customers should make `owner` a Safe multisig.
+    // via ownerWithdraw; a delay here would be theatre, not safety. It is
+    // two-step because a typo is not an attack: with one step, a wrong
+    // address would permanently give away every vault under this policy.
+    // Enterprise customers should make `owner` a Safe multisig.
     // ---------------------------------------------------------------------
 
+    /// @notice Starts a transfer. Pass `address(0)` to cancel a pending one.
+
     function transferOwnership(address newOwner) external onlyOwner {
-        if (newOwner == address(0)) revert ZeroAddress();
-        emit OwnerTransferred(owner, newOwner);
-        owner = newOwner;
+        pendingOwner = newOwner;
+        emit OwnershipTransferStarted(owner, newOwner);
+    }
+
+    function acceptOwnership() external {
+        if (msg.sender != pendingOwner) revert NotPendingOwner();
+        _requireNotOperator(operator, msg.sender);
+        emit OwnerTransferred(owner, msg.sender);
+        owner = msg.sender;
+        delete pendingOwner;
     }
 
     // ---------------------------------------------------------------------
@@ -230,6 +319,10 @@ contract ZeroRiskPolicy {
     // ---------------------------------------------------------------------
 
     function setSupportedToken(address token, bool supported) external onlyOwner {
+        _setSupportedToken(token, supported);
+    }
+
+    function _setSupportedToken(address token, bool supported) private {
         if (token == address(0)) revert ZeroAddress();
         supportedToken[token] = supported;
         emit TokenSupportUpdated(token, supported);
@@ -244,12 +337,15 @@ contract ZeroRiskPolicy {
     // Views used by vaults
     // ---------------------------------------------------------------------
 
-    /// @notice True if `to` may receive a sweep/recovery/swap payout: the
-    ///         treasury, the backup wallet, or an address the owner
-    ///         explicitly allowlisted. Does not cover sibling vaults — see
-    ///         {isSiblingVault}.
+    /// @notice True if `to` may receive a sweep or swap payout: the treasury,
+    ///         or an address the owner explicitly allowlisted. Does not cover
+    ///         sibling vaults — see {isSiblingVault}.
+    /// @dev The backup wallet is deliberately NOT included. It is reached only
+    ///      through recovery, with its 48h in which the owner can cancel. If
+    ///      the operator could sweep to it directly, a stolen operator key plus
+    ///      a stolen backup key would empty every vault at once.
     function isAllowedDestination(address to) public view returns (bool) {
-        if (to == treasury || to == backupWallet) return true;
+        if (to == treasury) return true;
         return allowedDestination[to];
     }
 

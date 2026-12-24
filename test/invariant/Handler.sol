@@ -2,9 +2,9 @@
 pragma solidity 0.8.24;
 
 import {Test} from "forge-std/Test.sol";
-import {ZeroRiskPolicy} from "../../src/ZeroRiskPolicy.sol";
-import {ZeroRiskVault} from "../../src/ZeroRiskVault.sol";
-import {ZeroRiskVaultFactory} from "../../src/ZeroRiskVaultFactory.sol";
+import {QuantaPolicy} from "../../src/QuantaPolicy.sol";
+import {QuantaVault} from "../../src/QuantaVault.sol";
+import {QuantaVaultFactory} from "../../src/QuantaVaultFactory.sol";
 import {MockERC20} from "../mocks/MockERC20.sol";
 
 /// @notice Drives randomized sequences of operator/owner actions against a
@@ -19,11 +19,12 @@ import {MockERC20} from "../mocks/MockERC20.sol";
 ///         one of the destinations this contract considers legitimate --
 ///         never `badDestination`.
 contract Handler is Test {
-    ZeroRiskPolicy public policy;
-    ZeroRiskVaultFactory public factory;
+    QuantaPolicy public policy;
+    QuantaVaultFactory public factory;
     MockERC20 public token;
     address public treasury;
     address public backup;
+    bool public sweptToBackup;
     address public owner;
     address public badDestination;
 
@@ -43,8 +44,8 @@ contract Handler is Test {
     uint256 public recoveryExecutedCount;
 
     constructor(
-        ZeroRiskPolicy policy_,
-        ZeroRiskVaultFactory factory_,
+        QuantaPolicy policy_,
+        QuantaVaultFactory factory_,
         MockERC20 token_,
         address treasury_,
         address backup_,
@@ -93,7 +94,8 @@ contract Handler is Test {
 
         (address to, uint256 siblingIndex,) = _pickDestination(destSeed);
 
-        try ZeroRiskVault(payable(vault)).sweep(address(token), to, siblingIndex) {
+        try QuantaVault(payable(vault)).sweep(address(token), to, siblingIndex) {
+            if (to == backup) sweptToBackup = true;
             _recordToken(to);
         } catch {}
     }
@@ -105,7 +107,8 @@ contract Handler is Test {
 
         (address to, uint256 siblingIndex,) = _pickDestination(destSeed);
 
-        try ZeroRiskVault(payable(vault)).sweepNative(to, siblingIndex) {
+        try QuantaVault(payable(vault)).sweepNative(to, siblingIndex) {
+            if (to == backup) sweptToBackup = true;
             _recordNative(to);
         } catch {}
     }
@@ -115,9 +118,9 @@ contract Handler is Test {
         mintAmount = bound(mintAmount, 1, 1_000_000e6);
         token.mint(vault, mintAmount);
 
-        try ZeroRiskVault(payable(vault)).proposeRecovery(address(token)) {
-            vm.warp(block.timestamp + ZeroRiskVault(payable(vault)).RECOVERY_TIMELOCK());
-            try ZeroRiskVault(payable(vault)).executeRecovery(address(token)) {
+        try QuantaVault(payable(vault)).proposeRecovery(address(token)) {
+            vm.warp(block.timestamp + QuantaVault(payable(vault)).RECOVERY_TIMELOCK());
+            try QuantaVault(payable(vault)).executeRecovery(address(token)) {
                 recoveryExecutedCount++;
                 _recordToken(backup);
             } catch {}

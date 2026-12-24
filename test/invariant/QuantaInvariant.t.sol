@@ -2,8 +2,9 @@
 pragma solidity 0.8.24;
 
 import {Test} from "forge-std/Test.sol";
-import {ZeroRiskPolicy} from "../../src/ZeroRiskPolicy.sol";
-import {ZeroRiskVaultFactory} from "../../src/ZeroRiskVaultFactory.sol";
+import {QuantaPolicy} from "../../src/QuantaPolicy.sol";
+import {QuantaVaultFactory} from "../../src/QuantaVaultFactory.sol";
+import {QuantaVault} from "../../src/QuantaVault.sol";
 import {MockERC20} from "../mocks/MockERC20.sol";
 import {Handler} from "./Handler.sol";
 
@@ -11,9 +12,9 @@ import {Handler} from "./Handler.sol";
 ///         sequences: no operator-triggered fund movement (sweep, native
 ///         sweep, or recovery execution), across any vault in the tree,
 ///         ever reaches a destination the policy did not authorize.
-contract ZeroRiskInvariantTest is Test {
-    ZeroRiskVaultFactory internal factory;
-    ZeroRiskPolicy internal policy;
+contract QuantaInvariantTest is Test {
+    QuantaVaultFactory internal factory;
+    QuantaPolicy internal policy;
     MockERC20 internal token;
     Handler internal handler;
 
@@ -25,10 +26,16 @@ contract ZeroRiskInvariantTest is Test {
     uint256 internal constant VAULT_COUNT = 5;
 
     function setUp() public {
-        factory = new ZeroRiskVaultFactory(0xff);
-        // temporary operator = owner, rotated to the handler right after
-        // deployment via the real timelocked flow
-        policy = new ZeroRiskPolicy(owner, treasury, backup, owner, factory);
+        factory = new QuantaVaultFactory(0xff);
+        // temporary operator, rotated to the handler right after deployment
+        // via the real timelocked flow
+        policy = QuantaPolicy(
+            factory.createPolicy(
+                QuantaVaultFactory.PolicyConfig(
+                    owner, treasury, backup, makeAddr("firstOperator"), new address[](0), 0
+                )
+            )
+        );
         token = new MockERC20("Test USD", "tUSD");
 
         vm.prank(owner);
@@ -88,5 +95,38 @@ contract ZeroRiskInvariantTest is Test {
         if (handler.operatorRevokedCount() > 0) {
             assertEq(policy.operator(), address(0));
         }
+    }
+
+    /// @notice Nothing the operator, a revocation, a pending recovery or an
+    ///         allowlist change did may ever trap funds: from any reachable
+    ///         state the owner can still empty every vault.
+    function invariant_ownerCanAlwaysEmptyEveryVault() public {
+        address safe = makeAddr("ownerSafe");
+        for (uint256 i = 0; i < VAULT_COUNT; i++) {
+            QuantaVault vault = QuantaVault(payable(handler.vaults(i)));
+            uint256 tokens = token.balanceOf(address(vault));
+            uint256 native = address(vault).balance;
+            vm.startPrank(owner);
+            if (tokens > 0) vault.ownerWithdraw(address(token), safe, tokens);
+            if (native > 0) vault.ownerWithdrawNative(safe, native);
+            vm.stopPrank();
+            assertEq(token.balanceOf(address(vault)), 0);
+            assertEq(address(vault).balance, 0);
+        }
+    }
+
+    function invariant_backupIsReachedOnlyThroughRecovery() public view {
+        assertFalse(handler.sweptToBackup());
+    }
+
+    /// @dev Guards the suite itself: without it, a handler whose calls all
+    ///      revert would make every invariant above pass vacuously.
+    function test_handler_actuallyMovesFunds() public {
+        handler.sweepToken(0, VAULT_COUNT, 1e6);
+        handler.sweepNative(0, VAULT_COUNT, 1 ether);
+        handler.proposeAndExecuteRecovery(1, 1e6);
+        assertEq(token.balanceOf(treasury), 1e6);
+        assertEq(treasury.balance, 1 ether);
+        assertEq(token.balanceOf(backup), 1e6);
     }
 }

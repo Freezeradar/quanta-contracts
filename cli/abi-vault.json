@@ -1,25 +1,5 @@
 [
   {
-    "type": "constructor",
-    "inputs": [
-      {
-        "name": "policy_",
-        "type": "address",
-        "internalType": "contract IZeroRiskPolicy"
-      },
-      {
-        "name": "vaultIndex_",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "receive",
-    "stateMutability": "payable"
-  },
-  {
     "type": "function",
     "name": "GPV2_SETTLEMENT",
     "inputs": [],
@@ -78,7 +58,7 @@
       {
         "name": "c",
         "type": "tuple",
-        "internalType": "struct ZeroRiskVault.SwapConstraints",
+        "internalType": "struct QuantaVault.SwapConstraints",
         "components": [
           {
             "name": "sellToken",
@@ -169,6 +149,35 @@
   },
   {
     "type": "function",
+    "name": "ownerExecute",
+    "inputs": [
+      {
+        "name": "target",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "value",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "data",
+        "type": "bytes",
+        "internalType": "bytes"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "result",
+        "type": "bytes",
+        "internalType": "bytes"
+      }
+    ],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "ownerWithdraw",
     "inputs": [
       {
@@ -245,7 +254,7 @@
       {
         "name": "",
         "type": "address",
-        "internalType": "contract IZeroRiskPolicy"
+        "internalType": "contract IQuantaPolicy"
       }
     ],
     "stateMutability": "view"
@@ -323,7 +332,7 @@
     "inputs": [],
     "outputs": [
       {
-        "name": "",
+        "name": "index",
         "type": "uint256",
         "internalType": "uint256"
       }
@@ -370,6 +379,31 @@
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "OwnerExecuted",
+    "inputs": [
+      {
+        "name": "target",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "value",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
+        "name": "data",
+        "type": "bytes",
+        "indexed": false,
+        "internalType": "bytes"
       }
     ],
     "anonymous": false
@@ -557,12 +591,44 @@
   },
   {
     "type": "error",
+    "name": "AddressEmptyCode",
+    "inputs": [
+      {
+        "name": "target",
+        "type": "address",
+        "internalType": "address"
+      }
+    ]
+  },
+  {
+    "type": "error",
     "name": "DestinationNotAllowed",
     "inputs": [
       {
         "name": "to",
         "type": "address",
         "internalType": "address"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "FailedCall",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "InsufficientBalance",
+    "inputs": [
+      {
+        "name": "balance",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "needed",
+        "type": "uint256",
+        "internalType": "uint256"
       }
     ]
   },
@@ -584,6 +650,11 @@
   },
   {
     "type": "error",
+    "name": "NotAVault",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "NotOperator",
     "inputs": []
   },
@@ -599,6 +670,11 @@
   },
   {
     "type": "error",
+    "name": "NotRecoveryProposer",
+    "inputs": []
+  },
+  {
+    "type": "error",
     "name": "OrderAlreadyExpired",
     "inputs": []
   },
@@ -606,6 +682,17 @@
     "type": "error",
     "name": "OrderTtlTooLong",
     "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "RecoveryAlreadyPending",
+    "inputs": [
+      {
+        "name": "executableAt",
+        "type": "uint64",
+        "internalType": "uint64"
+      }
+    ]
   },
   {
     "type": "error",
@@ -654,6 +741,27 @@
         "internalType": "address"
       }
     ]
+  },
+  {
+    "type": "error",
+    "name": "TokenTransferFailed",
+    "inputs": [
+      {
+        "name": "token",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "to",
+        "type": "address",
+        "internalType": "address"
+      }
+    ]
+  },
+  {
+    "type": "error",
+    "name": "ZeroAddress",
+    "inputs": []
   },
   {
     "type": "error",

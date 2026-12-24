@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Deploys ZeroRiskVaultFactory to TRON (Nile testnet, later mainnet).
+// Deploys QuantaVaultFactory to TRON (Nile testnet, later mainnet).
 //
 // Foundry cannot broadcast to the TVM, so TRON deployment goes through
 // TronWeb directly against the SAME compiled artifact `forge build`
@@ -21,7 +21,7 @@ import path from "node:path";
 import { TronWeb } from "tronweb";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const artifactPath = path.join(__dirname, "../../out/ZeroRiskVaultFactory.sol/ZeroRiskVaultFactory.json");
+const artifactPath = path.join(__dirname, "../../out/QuantaVaultFactory.sol/QuantaVaultFactory.json");
 const artifact = JSON.parse(readFileSync(artifactPath, "utf8"));
 
 const privateKey = process.env.TRON_PRIVATE_KEY;
@@ -34,11 +34,11 @@ if (!privateKey) {
 const tronWeb = new TronWeb({ fullHost: rpc, privateKey });
 
 // CREATE2_PREFIX = 0x41 for TRON -- see the prefix note in
-// ZeroRiskVaultFactory.sol. This is NOT the same value used on EVM chains.
+// QuantaVaultFactory.sol. This is NOT the same value used on EVM chains.
 const CREATE2_PREFIX_TRON = "0x41";
 
 async function main() {
-	console.log(`Deploying ZeroRiskVaultFactory to ${rpc} with CREATE2_PREFIX=${CREATE2_PREFIX_TRON}...`);
+	console.log(`Deploying QuantaVaultFactory to ${rpc} with CREATE2_PREFIX=${CREATE2_PREFIX_TRON}...`);
 	const contract = await tronWeb.contract().new({
 		abi: artifact.abi,
 		bytecode: artifact.bytecode.object,

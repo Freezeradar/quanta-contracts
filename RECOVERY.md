@@ -7,13 +7,13 @@ funds are still yours and still reachable. This page tells you exactly how,
 using nothing but a block explorer or a small open-source script — no
 FreezeRadar account, API key, or support ticket required.
 
-Read this once when you set Zero Risk up, not just in an emergency. If it
+Read this once when you set Quanta up, not just in an emergency. If it
 only makes sense to you *after* something has gone wrong, it has failed at
 its job.
 
 ## Why this is possible at all
 
-Every Zero Risk deposit, weekly, and monthly address is a smart contract
+Every Quanta deposit, weekly, and monthly address is a smart contract
 ("vault") deployed by an immutable, open-source factory contract. Two
 properties make independent recovery possible:
 
@@ -41,7 +41,7 @@ still available to you.
   key yourself, stop here and contact whoever does — FreezeRadar never has
   it.
 - **Your policy contract address**, shown in your dashboard's Proof of
-  Control page, or in any past `ZeroRiskPolicy` deployment transaction you
+  Control page, or in any past `QuantaPolicy` deployment transaction you
   or FreezeRadar sent from your account.
 - **The factory contract address** for the chain you're recovering funds
   from — a fixed, published address per chain and per contract version, in
@@ -53,11 +53,11 @@ still available to you.
 
 None of this requires FreezeRadar to be reachable.
 
-## Option A — the `zeroriskctl` script (recommended for many addresses)
+## Option A — the `quantactl` script (recommended for many addresses)
 
-`zeroriskctl` is a small, self-contained CLI in [`cli/`](./cli) that talks
+`quantactl` is a small, self-contained CLI in [`cli/`](./cli) that talks
 directly to the contracts. It has no dependency on any FreezeRadar service —
-read the ~500 lines of [`cli/zeroriskctl.mjs`](./cli/zeroriskctl.mjs)
+read the short source of [`cli/quantactl.mjs`](./cli/quantactl.mjs)
 yourself before trusting it with real funds; that is the point of it being
 short and unobfuscated.
 
@@ -70,8 +70,8 @@ Private keys are read from environment variables, never from command
 arguments, so they never end up in your shell history:
 
 ```bash
-export ZERORISK_OWNER_KEY=0x...      # your policy's owner key
-export ZERORISK_SENDER_KEY=0x...     # pays gas to deploy any undeployed vault
+export QUANTA_OWNER_KEY=0x...      # your policy's owner key
+export QUANTA_SENDER_KEY=0x...     # pays gas to deploy any undeployed vault
                                       # (any funded key works -- deployment is
                                       # permissionless and grants no access)
 ```
@@ -81,7 +81,7 @@ export ZERORISK_SENDER_KEY=0x...     # pays gas to deploy any undeployed vault
 funds sent to their computed address:
 
 ```bash
-node zeroriskctl.mjs scan \
+node quantactl.mjs scan \
   --chain ethereum \
   --rpc https://ethereum-rpc.publicnode.com \
   --factory 0xFACTORY... \
@@ -98,7 +98,7 @@ vault that holds funds, then withdraws every balance found in the range to
 `--to-address`:
 
 ```bash
-node zeroriskctl.mjs drain-all \
+node quantactl.mjs drain-all \
   --chain ethereum \
   --rpc https://ethereum-rpc.publicnode.com \
   --factory 0xFACTORY... \
@@ -112,8 +112,8 @@ For TRON, use `--chain tron` and a TRON RPC/API endpoint instead — the same
 two commands work identically; TronWeb handles the TVM-specific transaction
 format.
 
-**Who pays gas, and how much?** You do, from `ZERORISK_SENDER_KEY` (deploys)
-and `ZERORISK_OWNER_KEY` (withdrawals) — FreezeRadar is not involved in this
+**Who pays gas, and how much?** You do, from `QUANTA_SENDER_KEY` (deploys)
+and `QUANTA_OWNER_KEY` (withdrawals) — FreezeRadar is not involved in this
 flow at all. Budget roughly one deploy transaction plus one-to-two withdrawal
 transactions *per non-empty vault*. On Ethereum at typical gas prices that's
 a few dollars per vault; on TRON, budget for TRX to cover energy if you have
@@ -145,22 +145,74 @@ TronLink, etc.) directly.
    - `ownerWithdraw(token, to, amount)` for an ERC-20/TRC-20 balance, or
    - `ownerWithdrawNative(to, amount)` for the native asset.
 
-Repeat per vault. This is the same sequence `zeroriskctl` automates.
+Repeat per vault. This is the same sequence `quantactl` automates.
+
+**Many vaults at once.** With the current contract version your **policy
+contract** can do all of this in one transaction: `withdrawFromVaults`, with one
+entry `(index, token, to, amount)` per withdrawal and the zero address as the
+token for the native asset. It also deploys vaults that have no code yet. Either
+every entry succeeds or none does.
+
+## Send a payment back to its sender
+
+If somebody paid you with money you do not want, use the same call:
+`withdrawFromVaults` with the index of that vault, the token, the **sender's
+address** and the exact amount. Your owner key is enough, whatever FreezeRadar
+says about the payment.
+
+- Exchanges often pay from shared wallets. Ask the payer for a refund address
+  before you send to one.
+- If the sender is on a sanctions list, sending money to them can itself be
+  illegal. Ask a lawyer first.
+
+## Something else landed in a vault
+
+`ownerExecute(target, value, data)` on the vault makes any call in the vault's
+name, for example to move an NFT or a token with unusual rules. Only the owner
+key can use it.
+
+## When the token issuer has frozen a vault
+
+Tether and Circle can freeze an address in their own token. Nobody, including
+you and FreezeRadar, can then move that token until they lift it. Your key still
+controls the vault, everything else in it, and every other vault.
+
+## Check a deposit address before you give it out
+
+If an attacker controlled FreezeRadar's servers, the contracts would still
+keep existing vaults safe, but new "deposit addresses" could be the attacker's
+own. So do not trust the API for this. Keep the factory and policy addresses
+from your setup in your own configuration, and compute each address from the
+`index` the API returns:
+
+```bash
+node quantactl.mjs derive \
+  --chain ethereum \
+  --rpc https://ethereum-rpc.publicnode.com \
+  --factory 0xFACTORY... \
+  --policy 0xYOURPOLICY... \
+  --from 42 --to 42
+```
+
+If the result differs from the address you were given, do not use it.
 
 ## Guardian recovery (if you don't have your owner key, only your backup wallet)
 
 If you've lost the `owner` key entirely but your **backup wallet** is safe,
-you don't need FreezeRadar to still be running to use it — but you do need
-someone (originally FreezeRadar's operator key, but *anyone* could
-technically call this, since a delayed guardian recovery to your own fixed
-backup wallet is not a privileged action) to call `proposeRecovery(token)` on
-each vault, wait 48 hours, then `executeRecovery(token)`. If FreezeRadar is
-gone, you will need someone else with basic tooling to submit these two
-transactions on your behalf — they cannot redirect funds anywhere but your
-backup wallet, which was fixed in your policy before they lost access. If
-your circumstance requires this and you have no technical contact, this is
-the one recovery path that genuinely needs outside help; everything else in
-this document does not.
+you can recover on your own, even if FreezeRadar no longer exists. The backup
+wallet itself may start a recovery. On each vault (a block explorer's "Write
+Contract" tab is enough; run `deployVault` on the factory first if the vault
+has no code yet):
+
+1. Connect the **backup wallet** and call `proposeRecovery(token)`, with the
+   zero address for the native asset.
+2. Wait 48 hours. The owner, if anyone still holds that key, can veto with
+   `cancelRecovery(token)` during this time.
+3. Call `executeRecovery(token)` from any wallet. The full balance goes to
+   your backup wallet and cannot go anywhere else.
+
+FreezeRadar's operator key can start step 1 for you too, but nobody can
+restart the 48-hour clock of a proposal that is already pending.
 
 ## Owner is a Safe multisig
 
@@ -168,7 +220,7 @@ If you set your policy's `owner` to a Safe (the enterprise-recommended
 setup), `ownerWithdraw` / `ownerWithdrawNative` must be called as a Safe
 transaction, signed by the required threshold of your own signers, using
 Safe's own UI or CLI (`app.safe.global` or the `safe-cli`) pointed at your
-Safe address — not `zeroriskctl`, which only submits directly from a single
+Safe address — not `quantactl`, which only submits directly from a single
 EOA key. The target contract, function, and arguments are identical to
 Option A/B above; only the signing step differs. This is the entire reason
 Safe-as-owner is recommended: recovery still requires your own threshold of
@@ -177,7 +229,7 @@ signers, with no FreezeRadar involvement at any step.
 ## Verifying you can trust this document
 
 - The contracts are immutable — nothing here can be changed by FreezeRadar
-  after deployment. Read [`src/ZeroRiskVault.sol`](./src/ZeroRiskVault.sol)
+  after deployment. Read [`src/QuantaVault.sol`](./src/QuantaVault.sol)
   and confirm `ownerWithdraw` has no destination restriction yourself.
 - [`deployments/manifest.json`](./deployments/manifest.json) lists the exact
   deployed address, bytecode hash, and block-explorer verification link for

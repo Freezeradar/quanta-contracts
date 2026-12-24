@@ -7,7 +7,7 @@ if you're an audit firm evaluating this engagement, start here.
 ## 1. What this is
 
 Three immutable Solidity contracts implementing non-custodial deposit
-consolidation for a crypto-custody product (FreezeRadar's "Zero Risk").
+consolidation for a crypto-custody product (FreezeRadar's "Quanta").
 Customers (exchanges, businesses receiving many crypto payments) get
 per-customer deposit addresses; funds accumulate and periodically sweep up a
 configurable hierarchy (deposit → weekly → monthly → treasury) under a
@@ -15,11 +15,14 @@ policy the customer controls. These contracts are the entire trust boundary:
 if they're correct, a compromise of the SaaS backend around them cannot
 result in stolen funds.
 
+**Target chains:** Ethereum and TRON first, then BNB Chain and Polygon, with the
+same source. About 630 lines of Solidity without comments and blank lines.
+**Tokens:** USDT and USDC. TRON's USDT returns `false` on success, and USDT and
+USDC have 18 decimals on BNB Chain, so both deserve attention.
+
 **This audit is the last blocking item before mainnet deployment.** No
-contract code has changed since the commit these contracts were deployed to
-testnet from — an audit finding that requires a change is a real, first-time
-change to this codebase, not a fix to something already touched since audit
-began.
+audit has started yet. The current version runs on Sepolia (§8) and still has to be
+deployed on Nile.
 
 ## 2. Core invariant (the one sentence that must hold)
 
@@ -34,15 +37,16 @@ it is documented as such, not hidden.
 
 | File | Purpose |
 |---|---|
-| `src/ZeroRiskPolicy.sol` | Per-tenant custody policy: owner/treasury/backup/operator, destination allowlist, supported-token registry, timelocked destination/operator changes |
-| `src/ZeroRiskVault.sol` | Per-address vault: sweep (operator-only, destination-restricted), owner withdrawal (unrestricted, see §6), guardian recovery (snapshot + 48h timelock), CoW swap authorization |
-| `src/ZeroRiskVaultFactory.sol` | Deterministic (CREATE2) vault deployment, permissionless `deployVault`, one factory per chain |
-| `src/libraries/GPv2Order.sol` | Order-UID derivation used by `ZeroRiskVault.authorizeSwap` |
+| `src/QuantaPolicy.sol` | Per-tenant custody policy: owner/treasury/backup/operator, destination allowlist, supported-token registry, timelocked destination/operator changes, `withdrawFromVaults` (owner empties many vaults in one transaction) |
+| `src/QuantaVault.sol` | Per-address vault: sweep (operator-only, destination-restricted), owner withdrawal and `ownerExecute` (unrestricted, see §6), guardian recovery (snapshot + 48h timelock), CoW swap authorization |
+| `src/QuantaVaultFactory.sol` | Deterministic (CREATE2) creation of policies and vaults, both permissionless, one factory per chain |
+| `src/libraries/VaultClone.sol` | Init code of a vault: a minimal proxy with `(policy, index)` in its own code, and six extra bytes that accept a plain coin transfer |
+| `src/libraries/GPv2Order.sol` | Order-UID derivation used by `QuantaVault.authorizeSwap` |
 | `src/interfaces/*` | Thin interfaces; relevant for reviewing external-call assumptions |
 
 **Explicitly out of scope** (reviewed only if the auditor flags a concern that
 crosses the boundary):
-- `cli/zeroriskctl.mjs` — the independent-recovery CLI. Operational tooling
+- `cli/quantactl.mjs` — the independent-recovery CLI. Operational tooling
   around the contracts, not part of the custody guarantee itself (it can only
   ever call functions the contracts already expose to anyone). A lighter
   read-through is welcome but not expected as full scope.
@@ -57,12 +61,15 @@ crosses the boundary):
 
 ## 4. Architecture, in brief
 
-- **Immutable, non-upgradeable.** No admin key, no proxy pattern with a
-  swappable implementation. A new version means a new `VaultFactory`
+- **Immutable, non-upgradeable.** No admin key. Policies and vaults are clones
+  (EIP-1167 style) of one implementation that the factory creates in its own
+  constructor and can never change. A vault's `(policy, index)` is part of its
+  code, so it has no initializer. A policy is initialized in the transaction that
+  creates it, and its address depends on every setting. A new version means a new `VaultFactory`
   deployment and voluntary migration, not an upgrade of live vaults.
-- **One `ZeroRiskPolicy` per tenant per chain.** Holds all authorization
+- **One `QuantaPolicy` per tenant per chain.** Holds all authorization
   state; vaults hold none of their own and always defer to it.
-- **One `ZeroRiskVaultFactory` per chain**, immutable, holding only the
+- **One `QuantaVaultFactory` per chain**, immutable, holding only the
   CREATE2 prefix constant it needs (`0xff` on EVM chains, `0x41` on TRON).
 - **Vaults are deployed lazily.** `computeVaultAddress(policy, index)` is a
   pure function of `(factory, policy, index)` — usable before deployment.
@@ -77,22 +84,27 @@ crosses the boundary):
 
 ## 5. Existing automated test coverage
 
-62 Foundry tests, all passing as of this writing:
+109 Foundry tests, all passing as of 2026-12-22:
 
 | Suite | Count | Covers |
 |---|---|---|
-| `ZeroRiskPolicyTest` | 16 | Destination/operator timelock lifecycle, owner-only gating, revocation |
-| `ZeroRiskVaultTest` | 23 | Sweep (token + native), owner withdrawal, guardian recovery (propose/cancel/execute/timelock/destination-change-mid-flight), reentrancy |
-| `ZeroRiskVaultFactoryTest` | 8 | CREATE2 address determinism, lazy deploy, permissionless deploy, idempotent re-deploy |
-| `ZeroRiskSwapTest` | 11 | `authorizeSwap` constraint enforcement — receiver must be allowlisted, tokens must be on the supported registry, TTL/slippage bounds, no partial fills |
-| `ZeroRiskInvariantTest` | 4 fuzzed invariants via `Handler.sol` | See below |
+| `QuantaPolicyTest` | 18 | Destination/operator timelock lifecycle, owner-only gating, revocation |
+| `QuantaVaultTest` | 28 | Sweep (token + native), owner withdrawal, guardian recovery (propose/cancel/execute/timelock/destination-change-mid-flight), reentrancy |
+| `QuantaVaultFactoryTest` | 8 | CREATE2 address determinism, lazy deploy, permissionless deploy, idempotent re-deploy |
+| `QuantaSwapTest` | 11 | `authorizeSwap` constraint enforcement: receiver, token registry, TTL/slippage bounds, no partial fills |
+| `TronUsdtTest` | 7 | Every token exit against the real bytecode of TRON mainnet USDT, which returns `false` on success; also its transfer fee, blacklist and pause |
+| `QuantaAttacksTest` | 15 | Implementation takeover, re-initialization, front-run creation, fake policy, stolen operator key (fuzzed), foreign vaults, reentrancy, a stranger calling everything |
+| `QuantaNeverLockedTest` | 15 | The owner's exit in every bad state: undeployed vault, operator gone, recovery pending, frozen vault, multisig owner, unsupported token, NFT, 50 vaults in one transaction, refund to sender |
+| `QuantaInvariantTest` | 6 fuzzed invariants via `Handler.sol`, 1 guard test | See below |
 
-Fuzzed invariants (`test/invariant/ZeroRiskInvariant.t.sol`):
+Fuzzed invariants (`test/invariant/QuantaInvariant.t.sol`):
 
 - `invariant_operatorSweeps_neverReachIllegitimateDestination`
 - `invariant_nativeSweeps_neverReachIllegitimateDestination`
 - `invariant_badDestination_neverReceivesUnlessExplicitlyAllowlisted`
 - `invariant_operatorRevocation_isSticky`
+- `invariant_ownerCanAlwaysEmptyEveryVault`
+- `invariant_backupIsReachedOnlyThroughRecovery`
 
 Malicious/edge-case ERC20 mocks already exercised against the sweep paths
 (`test/mocks/`): fee-on-transfer, no-return-value, reentrant, and a
@@ -107,8 +119,8 @@ These are intentional trade-offs already made and reasoned about. The audit
 should independently verify each holds as claimed, not treat any of them as
 an oversight:
 
-- **`ownerWithdraw`/`ownerWithdrawNative` have no destination restriction at
-  all.** This is deliberate: `owner` is the customer's own key and the
+- **`ownerWithdraw`, `ownerWithdrawNative`, `ownerExecute` and the policy's
+  `withdrawFromVaults` have no destination restriction at all.** This is deliberate: `owner` is the customer's own key and the
   system's ultimate authority. A compromised owner key can move funds
   anywhere, and no timelock in this contract set defends against that —
   mitigated at the product level by recommending a Safe multisig as `owner`
@@ -126,7 +138,7 @@ an oversight:
   that a griefer could call first).
 - **Guardian recovery snapshots the destination AND re-checks it live at
   execution** (both, not either/or) — see the design comment in
-  `ZeroRiskVault.sol`. Confirm the reasoning: a snapshot alone would execute
+  `QuantaVault.sol`. Confirm the reasoning: a snapshot alone would execute
   to a backup the owner has since deliberately changed away from; a live
   check alone is vulnerable to the backup changing mid-flight without that
   being intended for this specific recovery.
@@ -135,7 +147,7 @@ an oversight:
 
 If FreezeRadar disappears entirely, a customer must be able to recover funds
 with nothing but their own `owner` key and a public RPC endpoint — see
-[`RECOVERY.md`](./RECOVERY.md) and `cli/zeroriskctl.mjs`. This has been
+[`RECOVERY.md`](./RECOVERY.md) and `cli/quantactl.mjs`. This has been
 exercised live end-to-end on both testnets, including the hardest case: a
 vault that was never deployed but already holds funds. The auditor should
 treat "does this path work with FreezeRadar's servers fully off" as a
@@ -147,9 +159,13 @@ Both networks have a live, verified deployment with a full test history
 recorded (tx hashes, before/after balances) in
 [`deployments/manifest.json`](./deployments/manifest.json):
 
-- **Sepolia** (chainId 11155111): factory
-  `0x7743268cBc1E159844eE6EEffC7080e0048EC59a`, Etherscan-verified.
-- **Nile** (TRON testnet): factory `TGKAtkBczajDSAYgixD3rT9AzC1Quj8356`.
+- **Sepolia** (chainId 11155111), current version: factory
+  `0x27d0a2bb4Cf3aab2D0102f14844A9d89F1b9C28c`, not verified on Etherscan yet.
+  Collection, refund to sender, owner exit and a second vault were run there. The
+  history below belongs to the first version, factory
+  `0x7743268cBc1E159844eE6EEffC7080e0048EC59a`.
+- **Nile** (TRON testnet): the current version is only simulated so far. First
+  version: factory `TGKAtkBczajDSAYgixD3rT9AzC1Quj8356`.
   **Tronscan source verification is still outstanding** — the verification
   UI wasn't reachable from the environment this was deployed from; needs
   manual submission via `nile.tronscan.org`. Low risk (bytecode hash is
@@ -160,7 +176,7 @@ Confirmed live on both networks: CREATE2 address-derivation cross-checks
 (the `0xff` vs `0x41` prefix distinction — see §9), full deposit → weekly →
 monthly → treasury sweep chains (native asset and an ERC20/TRC20 test
 token), guardian recovery guard behavior (timelock rejection, owner-only
-cancel), and the independent `zeroriskctl` exit path including
+cancel), and the independent `quantactl` exit path including
 auto-deploying an undeployed-but-funded vault.
 
 ## 9. Specific things worth the auditor's particular attention
@@ -174,18 +190,23 @@ auto-deploying an undeployed-but-funded vault.
   *assumed*, not independently confirmed against TRON's own solc build —
   flagged explicitly in the deployment manifest as an open question. If the
   auditor's toolchain can check this directly, that closes a real gap.
-- **`authorizeSwap`'s constraint set** (`ZeroRiskSwap.t.sol`) — specifically
+- **`authorizeSwap`'s constraint set** (`QuantaSwap.t.sol`) — specifically
   whether a fully compromised operator key could still turn a CoW swap into
   an arbitrary-destination withdrawal by any combination of parameters.
 - **Reentrancy across every token-moving path**, in combination with the
   malicious-token mocks already in the suite — confirm nothing was missed,
   especially interactions between `sweep`/`ownerWithdraw`/recovery on the
   same vault.
-- **The minimal-proxy / immutable-args deploy mechanism** in
-  `ZeroRiskVaultFactory` — this is hand-rolled (a standard EIP-1167 clone
-  can't carry the immutable `policy`/`index` args this design needs).
-  Confirm the salt/init-code derivation gives no attacker a way to deploy
-  different bytecode at a customer's expected address.
+- **The clone init code** in `VaultClone.sol`. It is hand-assembled: the
+  standard minimal proxy, moved by six bytes that stop on empty calldata, plus
+  `(policy, index)` at the end, read back with `extcodecopy`. Confirm the jump
+  target, the argument offset and that no calldata reaches the implementation
+  with other arguments. Confirm that the salt and init code give an attacker no
+  way to put different code at a customer's address.
+- **`ownerExecute`** makes the vault call any contract. Confirm that only the
+  owner, directly or through `withdrawFromVaults`, can get there.
+- **Deployment cost**: about 72k energy per vault on TRON (7-10 TRX, before
+  about 165) and 397,306 gas measured on Sepolia (before 12.9 million).
 
 ## 10. Static analysis
 
@@ -196,12 +217,46 @@ that environment, not a finding about the contracts). Running it is
 still recommended, either from an unrestricted machine before engaging
 an auditor, or as part of the audit firm's own process (most firms run
 it as a standard first step regardless). See
-`docs/zero-risk-feature-completion.md` §6 in the main FreezeRadar repo
+`docs/quanta-feature-completion.md` §6 in the main FreezeRadar repo
 for current status.
 
-## 11. References
+## 11. Known residual risks
 
-- Public repo: `github.com/Freezeradar/zero-risk-contracts`
+- **`authorizeSwap` takes `minBuyAmount` from the operator.** The receiver is
+  restricted, the price is not: a compromised operator could authorize a sale
+  at a very bad price. Swaps are off by default and unused; do not enable them
+  before the policy can enforce a price floor.
+- A recovery proposal does not expire. Once the 48h have passed it can be
+  executed at any later time, until the owner cancels it.
+
+## 12. Changes since the testnet deployments in §8
+
+- Token exits no longer trust `transfer`'s return value; they check that the
+  vault's balance fell. With SafeERC20, real TRON USDT could never leave a
+  vault, not even through `ownerWithdraw`. Reproduced on Nile against the old
+  vault (sweep `447d93ab5dbb802d59a3f0fc1172c4b945d6bb284f5d5612f524e16c5e3827ff`
+  and `ownerWithdraw` `a3a8ca82f92072768cc9a80cd8f721fbc0ea9b7566b3335382be5deea72244e1`
+  both revert) and fixed there with the new vault
+  (sweep `b0907f288858750f20c688de6880ffa7d0fa25390e73e1dc6f2dcc7f0db4f905`).
+- `proposeRecovery` accepts the backup wallet as well as the operator, and a
+  pending proposal's clock cannot be restarted.
+- Policy ownership transfer is two-step (`transferOwnership`, `acceptOwnership`).
+- `ownerWithdraw*` rejects the zero address.
+- `isAllowedDestination` no longer includes the backup wallet. Before, the
+  operator could sweep straight to it, so a stolen operator key together with
+  a stolen backup key skipped the 48h recovery timelock.
+- Vaults and policies are clones; the factory creates policies
+  (`createPolicy`, `computePolicyAddress`, `isPolicy`) and refuses vaults for a
+  policy it did not create.
+- New for the owner: `withdrawFromVaults`, `ownerExecute`,
+  `proposeDestinations` / `commitDestinations` / `cancelPendingDestinations`.
+- The operator can never be the owner, treasury or backup wallet, also not
+  through two pending changes.
+- Vaults accept coins from senders that forward only 2300 gas.
+
+## 13. References
+
+- Public repo: `github.com/Freezeradar/quanta-contracts`
 - [`RECOVERY.md`](./RECOVERY.md) — the independent exit-path walkthrough,
   written for a customer, useful context for the auditor too
 - [`deployments/manifest.json`](./deployments/manifest.json) — full

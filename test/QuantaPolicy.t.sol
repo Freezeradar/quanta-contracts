@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.24;
 
-import {ZeroRiskBase} from "./ZeroRiskBase.t.sol";
-import {ZeroRiskPolicy} from "../src/ZeroRiskPolicy.sol";
+import {QuantaBase} from "./QuantaBase.t.sol";
+import {QuantaPolicy} from "../src/QuantaPolicy.sol";
 
-contract ZeroRiskPolicyTest is ZeroRiskBase {
+contract QuantaPolicyTest is QuantaBase {
     address internal newDestination = makeAddr("newDestination");
     address internal newOperator = makeAddr("newOperator");
 
@@ -71,9 +71,9 @@ contract ZeroRiskPolicyTest is ZeroRiskBase {
 
     // -- treasury/backup pair --
 
-    function test_treasuryAndBackup_areImplicitlyAllowedDestinations() public view {
+    function test_onlyTreasury_isImplicitlyAllowedDestination() public view {
         assertTrue(policy.isAllowedDestination(treasury));
-        assertTrue(policy.isAllowedDestination(backup));
+        assertFalse(policy.isAllowedDestination(backup));
     }
 
     function test_commitDestinations_updatesBothAtomically() public {
@@ -149,8 +149,37 @@ contract ZeroRiskPolicyTest is ZeroRiskBase {
     }
 
     function test_isSiblingVault_doesNotMatchDifferentPolicy() public {
-        ZeroRiskPolicy otherPolicy = new ZeroRiskPolicy(owner, treasury, backup, operator, factory);
+        QuantaPolicy otherPolicy = _createPolicy(owner, treasury, backup, operator, "other");
         address predictedUnderOther = factory.computeVaultAddress(address(otherPolicy), 7);
         assertFalse(policy.isSiblingVault(predictedUnderOther, 7));
+    }
+
+    // -- two-step ownership --
+
+    function test_transferOwnership_isTwoStep() public {
+        address newOwner = makeAddr("newOwner");
+        vm.prank(owner);
+        policy.transferOwnership(newOwner);
+        assertEq(policy.owner(), owner, "a typo must not give the policy away");
+
+        vm.prank(attacker);
+        vm.expectRevert(QuantaPolicy.NotPendingOwner.selector);
+        policy.acceptOwnership();
+
+        vm.prank(newOwner);
+        policy.acceptOwnership();
+        assertEq(policy.owner(), newOwner);
+        assertEq(policy.pendingOwner(), address(0));
+    }
+
+    function test_transferOwnership_canBeCanceled() public {
+        address newOwner = makeAddr("newOwner");
+        vm.startPrank(owner);
+        policy.transferOwnership(newOwner);
+        policy.transferOwnership(address(0));
+        vm.stopPrank();
+        vm.prank(newOwner);
+        vm.expectRevert(QuantaPolicy.NotPendingOwner.selector);
+        policy.acceptOwnership();
     }
 }

@@ -2,8 +2,8 @@
 pragma solidity 0.8.24;
 
 /// @notice Minimal stand-in for a Safe (or any smart-contract wallet) acting
-///         as `owner`/`operator`. Exercises that nothing in ZeroRiskPolicy or
-///         ZeroRiskVault assumes those addresses are EOAs.
+///         as `owner`/`operator`. Exercises that nothing in QuantaPolicy or
+///         QuantaVault assumes those addresses are EOAs.
 contract MockMultisig {
     address public controller;
 

@@ -9,7 +9,7 @@ interface IReentryTarget {
 
 /// @notice Attempts to re-enter the vault's `sweep` mid-transfer via a
 ///         transfer hook, the way a malicious or ERC-777-style token might.
-///         Exercises {ZeroRiskVault}'s `nonReentrant` guard.
+///         Exercises {QuantaVault}'s `nonReentrant` guard.
 contract ReentrantERC20 is ERC20 {
     address public target;
     address public reentryTo;

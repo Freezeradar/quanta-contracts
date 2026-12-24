@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.24;
 
-import {ZeroRiskBase} from "./ZeroRiskBase.t.sol";
-import {ZeroRiskVault} from "../src/ZeroRiskVault.sol";
+import {QuantaBase} from "./QuantaBase.t.sol";
+import {QuantaVault} from "../src/QuantaVault.sol";
 import {MockERC20} from "./mocks/MockERC20.sol";
 import {NoReturnERC20} from "./mocks/NoReturnERC20.sol";
 import {FeeOnTransferERC20} from "./mocks/FeeOnTransferERC20.sol";
@@ -10,8 +10,8 @@ import {ReentrantERC20} from "./mocks/ReentrantERC20.sol";
 import {RejectingReceiver} from "./mocks/RejectingReceiver.sol";
 import {MockMultisig} from "./mocks/MockMultisig.sol";
 
-contract ZeroRiskVaultTest is ZeroRiskBase {
-    ZeroRiskVault internal deposit;
+contract QuantaVaultTest is QuantaBase {
+    QuantaVault internal deposit;
     address internal external_ = makeAddr("external");
 
     function setUp() public override {
@@ -29,10 +29,24 @@ contract ZeroRiskVaultTest is ZeroRiskBase {
         assertEq(token.balanceOf(address(deposit)), 0);
     }
 
+    /// @dev A stolen operator key together with a stolen backup key must still
+    ///      wait out the 48h recovery timelock, in which the owner can cancel.
+    function test_sweep_toBackupWallet_reverts() public {
+        token.mint(address(deposit), 1_000e6);
+        vm.deal(address(deposit), 1 ether);
+        bytes memory denied = abi.encodeWithSelector(QuantaVault.DestinationNotAllowed.selector, backup);
+        vm.startPrank(operator);
+        vm.expectRevert(denied);
+        deposit.sweep(address(token), backup, 0);
+        vm.expectRevert(denied);
+        deposit.sweepNative(backup, 0);
+        vm.stopPrank();
+    }
+
     function test_sweep_toArbitraryAddress_reverts() public {
         token.mint(address(deposit), 1_000e6);
         vm.prank(operator);
-        vm.expectRevert(abi.encodeWithSelector(ZeroRiskVault.DestinationNotAllowed.selector, external_));
+        vm.expectRevert(abi.encodeWithSelector(QuantaVault.DestinationNotAllowed.selector, external_));
         deposit.sweep(address(token), external_, 0);
     }
 
@@ -50,7 +64,7 @@ contract ZeroRiskVaultTest is ZeroRiskBase {
         address weekly = _vaultAddress(1);
 
         vm.prank(operator);
-        vm.expectRevert(abi.encodeWithSelector(ZeroRiskVault.DestinationNotAllowed.selector, weekly));
+        vm.expectRevert(abi.encodeWithSelector(QuantaVault.DestinationNotAllowed.selector, weekly));
         deposit.sweep(address(token), weekly, 2); // wrong index for this address
     }
 
@@ -59,14 +73,14 @@ contract ZeroRiskVaultTest is ZeroRiskBase {
         rogue.mint(address(deposit), 1e18);
 
         vm.prank(operator);
-        vm.expectRevert(abi.encodeWithSelector(ZeroRiskVault.TokenNotSupported.selector, address(rogue)));
+        vm.expectRevert(abi.encodeWithSelector(QuantaVault.TokenNotSupported.selector, address(rogue)));
         deposit.sweep(address(rogue), treasury, 0);
     }
 
     function test_sweep_onlyOperator() public {
         token.mint(address(deposit), 1e6);
         vm.prank(attacker);
-        vm.expectRevert(ZeroRiskVault.NotOperator.selector);
+        vm.expectRevert(QuantaVault.NotOperator.selector);
         deposit.sweep(address(token), treasury, 0);
     }
 
@@ -76,13 +90,13 @@ contract ZeroRiskVaultTest is ZeroRiskBase {
         policy.revokeOperator();
 
         vm.prank(operator);
-        vm.expectRevert(ZeroRiskVault.NotOperator.selector);
+        vm.expectRevert(QuantaVault.NotOperator.selector);
         deposit.sweep(address(token), treasury, 0);
     }
 
     function test_sweep_zeroBalance_reverts() public {
         vm.prank(operator);
-        vm.expectRevert(ZeroRiskVault.ZeroBalance.selector);
+        vm.expectRevert(QuantaVault.ZeroBalance.selector);
         deposit.sweep(address(token), treasury, 0);
     }
 
@@ -144,7 +158,7 @@ contract ZeroRiskVaultTest is ZeroRiskBase {
 
         vm.deal(address(deposit), 1 ether);
         vm.prank(operator);
-        vm.expectRevert(abi.encodeWithSelector(ZeroRiskVault.NativeTransferFailed.selector, address(rejecter)));
+        vm.expectRevert(abi.encodeWithSelector(QuantaVault.NativeTransferFailed.selector, address(rejecter)));
         deposit.sweepNative(address(rejecter), 0);
 
         // funds are NOT lost -- they simply stay in the vault
@@ -164,7 +178,7 @@ contract ZeroRiskVaultTest is ZeroRiskBase {
     function test_ownerWithdraw_onlyOwner() public {
         token.mint(address(deposit), 1e6);
         vm.prank(attacker);
-        vm.expectRevert(ZeroRiskVault.NotOwner.selector);
+        vm.expectRevert(QuantaVault.NotOwner.selector);
         deposit.ownerWithdraw(address(token), attacker, 1e6);
     }
 
@@ -182,11 +196,13 @@ contract ZeroRiskVaultTest is ZeroRiskBase {
         MockMultisig safe = new MockMultisig(owner);
         vm.prank(owner);
         policy.transferOwnership(address(safe));
+        vm.prank(owner);
+        safe.execute(address(policy), abi.encodeCall(policy.acceptOwnership, ()));
 
         token.mint(address(deposit), 1e6);
 
         vm.prank(owner);
-        safe.execute(address(deposit), abi.encodeCall(ZeroRiskVault.ownerWithdraw, (address(token), external_, 1e6)));
+        safe.execute(address(deposit), abi.encodeCall(QuantaVault.ownerWithdraw, (address(token), external_, 1e6)));
         assertEq(token.balanceOf(external_), 1e6);
     }
 
@@ -216,7 +232,7 @@ contract ZeroRiskVaultTest is ZeroRiskBase {
         deposit.cancelRecovery(address(token));
 
         vm.warp(block.timestamp + deposit.RECOVERY_TIMELOCK());
-        vm.expectRevert(ZeroRiskVault.NoPendingRecovery.selector);
+        vm.expectRevert(QuantaVault.NoPendingRecovery.selector);
         deposit.executeRecovery(address(token));
     }
 
@@ -233,7 +249,7 @@ contract ZeroRiskVaultTest is ZeroRiskBase {
         vm.stopPrank();
 
         vm.warp(block.timestamp + deposit.RECOVERY_TIMELOCK());
-        vm.expectRevert(ZeroRiskVault.RecoveryDestinationChanged.selector);
+        vm.expectRevert(QuantaVault.RecoveryDestinationChanged.selector);
         deposit.executeRecovery(address(token));
 
         // old backup received nothing, new backup wasn't targeted either --
@@ -270,9 +286,62 @@ contract ZeroRiskVaultTest is ZeroRiskBase {
         assertEq(backup.balance, 2 ether);
     }
 
-    function test_proposeRecovery_onlyOperator() public {
-        vm.prank(attacker);
-        vm.expectRevert(ZeroRiskVault.NotOperator.selector);
+    function test_proposeRecovery_onlyOperatorOrBackup() public {
+        address[3] memory rejected = [attacker, owner, treasury];
+        for (uint256 i = 0; i < rejected.length; i++) {
+            vm.prank(rejected[i]);
+            vm.expectRevert(QuantaVault.NotRecoveryProposer.selector);
+            deposit.proposeRecovery(address(token));
+        }
+    }
+
+    /// @dev RECOVERY.md's worst case: owner key lost, operator gone.
+    function test_recovery_backupWalletAlone_canRecoverWithoutOperatorOrOwner() public {
+        token.mint(address(deposit), 1_000e6);
+        vm.prank(owner);
+        policy.revokeOperator();
+
+        vm.startPrank(backup);
         deposit.proposeRecovery(address(token));
+        vm.warp(block.timestamp + deposit.RECOVERY_TIMELOCK());
+        deposit.executeRecovery(address(token));
+        vm.stopPrank();
+        assertEq(token.balanceOf(backup), 1_000e6);
+    }
+
+    function test_recovery_pendingProposalCannotHaveItsClockRestarted() public {
+        token.mint(address(deposit), 1_000e6);
+        vm.prank(backup);
+        deposit.proposeRecovery(address(token));
+        uint256 executableAt = block.timestamp + deposit.RECOVERY_TIMELOCK();
+
+        vm.warp(executableAt - 1);
+        vm.prank(operator); // compromised operator tries to stall it
+        vm.expectRevert(abi.encodeWithSelector(QuantaVault.RecoveryAlreadyPending.selector, executableAt));
+        deposit.proposeRecovery(address(token));
+
+        vm.warp(executableAt);
+        deposit.executeRecovery(address(token));
+        assertEq(token.balanceOf(backup), 1_000e6);
+    }
+
+    function test_ownerWithdraw_zeroAddress_reverts() public {
+        vm.deal(address(deposit), 1 ether);
+        token.mint(address(deposit), 1e6);
+        vm.startPrank(owner);
+        vm.expectRevert(QuantaVault.ZeroAddress.selector);
+        deposit.ownerWithdraw(address(token), address(0), 1e6);
+        vm.expectRevert(QuantaVault.ZeroAddress.selector);
+        deposit.ownerWithdrawNative(address(0), 1 ether);
+    }
+
+    /// @dev A token that returns `true` but moves nothing must not be
+    ///      reported as swept: the return value is never trusted.
+    function test_sweep_tokenThatLiesAboutSuccess_reverts() public {
+        token.mint(address(deposit), 1e6);
+        vm.mockCall(address(token), abi.encodeCall(token.transfer, (treasury, 1e6)), abi.encode(true));
+        vm.prank(operator);
+        vm.expectRevert(abi.encodeWithSelector(QuantaVault.TokenTransferFailed.selector, address(token), treasury));
+        deposit.sweep(address(token), treasury, 0);
     }
 }

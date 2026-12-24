@@ -1,24 +1,24 @@
 #!/usr/bin/env node
-// zeroriskctl — independent recovery CLI for Zero Risk vaults.
+// quantactl — independent recovery CLI for Quanta vaults.
 //
 // This tool has NO dependency on any FreezeRadar service, database, or API.
-// It talks directly to the immutable ZeroRiskVaultFactory and ZeroRiskVault
+// It talks directly to the immutable QuantaVaultFactory and QuantaVault
 // contracts over a public RPC endpoint, using only a private key you hold.
 // It is meant to keep working even if FreezeRadar's servers are offline,
 // compromised, or gone entirely. See ../RECOVERY.md for the full walkthrough.
 //
 // Usage:
-//   zeroriskctl derive     --chain <ethereum|tron> --rpc <url> --factory <addr> --policy <addr> --from <n> --to <n>
-//   zeroriskctl scan       --chain <ethereum|tron> --rpc <url> --factory <addr> --policy <addr> --from <n> --to <n> --tokens <addr,addr,...>
-//   zeroriskctl deploy     --chain <ethereum|tron> --rpc <url> --factory <addr> --policy <addr> --index <n>
-//   zeroriskctl withdraw   --chain <ethereum|tron> --rpc <url> --vault <addr> --token <addr|native> --to <addr> --amount <raw|max>
-//   zeroriskctl drain-all  --chain <ethereum|tron> --rpc <url> --factory <addr> --policy <addr> --from <n> --to <n> --tokens <addr,addr,...> --to-address <addr>
+//   quantactl derive     --chain <ethereum|tron> --rpc <url> --factory <addr> --policy <addr> --from <n> --to <n>
+//   quantactl scan       --chain <ethereum|tron> --rpc <url> --factory <addr> --policy <addr> --from <n> --to <n> --tokens <addr,addr,...>
+//   quantactl deploy     --chain <ethereum|tron> --rpc <url> --factory <addr> --policy <addr> --index <n>
+//   quantactl withdraw   --chain <ethereum|tron> --rpc <url> --vault <addr> --token <addr|native> --to <addr> --amount <raw|max>
+//   quantactl drain-all  --chain <ethereum|tron> --rpc <url> --factory <addr> --policy <addr> --from <n> --to <n> --tokens <addr,addr,...> --to-address <addr>
 //
 // Private keys are read from environment variables, never from argv, so they
 // never land in shell history or process listings:
-//   ZERORISK_SENDER_KEY  — pays gas for `deploy` (any funded key; deployVault
+//   QUANTA_SENDER_KEY  — pays gas for `deploy` (any funded key; deployVault
 //                          is permissionless, so this need not be the owner)
-//   ZERORISK_OWNER_KEY   — signs `withdraw` and `drain-all`; MUST be the
+//   QUANTA_OWNER_KEY   — signs `withdraw` and `drain-all`; MUST be the
 //                          policy's `owner` key (or a Safe owner submitting
 //                          through your own multisig tooling — this CLI only
 //                          covers the EOA-owner path directly)
@@ -86,6 +86,27 @@ function indexRange(args) {
 	return indices;
 }
 
+// drain-all keeps going when one step fails (one frozen token or vault must
+// not strand the others), but the run as a whole still ends in an error that
+// lists everything left behind.
+function stepRunner() {
+	const failed = [];
+	return {
+		async step(label, fn) {
+			try {
+				await fn(label);
+			} catch (error) {
+				console.error(`${label} FAILED: ${error.shortMessage ?? error.message}`);
+				failed.push(label);
+			}
+		},
+		finish() {
+			if (failed.length > 0) throw new Error(`NOT everything was recovered. Failed: ${failed.join("; ")}`);
+			console.log("Done: every balance found in this range was withdrawn.");
+		},
+	};
+}
+
 // ---------------------------------------------------------------------
 // EVM backend (viem) — Ethereum and any other EVM chain the factory has
 // been deployed to.
@@ -104,6 +125,17 @@ async function evmWalletClient(rpcUrl, privateKeyHex) {
 		account,
 		wallet: createWalletClient({ account, transport: http(rpcUrl) }),
 	};
+}
+
+// A printed tx hash is not a withdrawal. Every write waits for its receipt and
+// throws if the chain rejected it, so nobody closes this tool believing funds
+// moved when they did not.
+async function evmSend(client, { account, wallet }, label, call) {
+	const hash = await wallet.writeContract({ ...call, account, chain: null });
+	console.log(`${label} tx: ${hash}`);
+	const receipt = await client.waitForTransactionReceipt({ hash });
+	if (receipt.status !== "success") throw new Error(`${label} REVERTED on-chain: ${hash}`);
+	console.log(`${label} confirmed`);
 }
 
 async function evmComputeVaultAddress(client, factory, policy, index) {
@@ -166,17 +198,24 @@ async function evmDeploy(args) {
 	const factory = requireArg(args, "factory");
 	const policy = requireArg(args, "policy");
 	const index = BigInt(requireArg(args, "index"));
-	const key = requireEnv("ZERORISK_SENDER_KEY");
+	const key = requireEnv("QUANTA_SENDER_KEY");
 
-	const { account, wallet } = await evmWalletClient(rpc, key);
-	console.log(`Deploying vault index ${index} under policy ${policy} from ${account.address}...`);
-	const hash = await wallet.writeContract({
+	const client = await evmClient(rpc);
+	const sender = await evmWalletClient(rpc, key);
+	console.log(`Deploying vault index ${index} under policy ${policy} from ${sender.account.address}...`);
+	await evmSend(client, sender, "deploy", {
 		address: factory,
 		abi: FACTORY_ABI,
 		functionName: "deployVault",
 		args: [policy, index],
 	});
-	console.log(`tx: ${hash}`);
+}
+
+// A call to an address with no code succeeds and does nothing, so withdrawing
+// from a vault that was never deployed would look like a success.
+async function assertEvmContract(client, vault) {
+	const code = await client.getCode({ address: vault });
+	if (!code || code === "0x") throw new Error(`${vault} is not deployed yet -- run "deploy" for its index first`);
 }
 
 async function evmWithdraw(args) {
@@ -185,34 +224,33 @@ async function evmWithdraw(args) {
 	const token = requireArg(args, "token");
 	const to = requireArg(args, "to");
 	const amountArg = requireArg(args, "amount");
-	const key = requireEnv("ZERORISK_OWNER_KEY");
+	const key = requireEnv("QUANTA_OWNER_KEY");
 
 	const client = await evmClient(rpc);
-	const { account, wallet } = await evmWalletClient(rpc, key);
+	const owner = await evmWalletClient(rpc, key);
+	await assertEvmContract(client, vault);
 
 	if (token === "native") {
 		const amount = amountArg === "max" ? await client.getBalance({ address: vault }) : BigInt(amountArg);
-		console.log(`Withdrawing ${amount} wei native from ${vault} to ${to} (signer ${account.address})...`);
-		const hash = await wallet.writeContract({
+		console.log(`Withdrawing ${amount} wei native from ${vault} to ${to} (signer ${owner.account.address})...`);
+		await evmSend(client, owner, "withdraw", {
 			address: vault,
 			abi: VAULT_ABI,
 			functionName: "ownerWithdrawNative",
 			args: [to, amount],
 		});
-		console.log(`tx: ${hash}`);
 	} else {
 		const amount =
 			amountArg === "max"
 				? await client.readContract({ address: token, abi: ERC20_ABI, functionName: "balanceOf", args: [vault] })
 				: BigInt(amountArg);
-		console.log(`Withdrawing ${amount} of ${token} from ${vault} to ${to} (signer ${account.address})...`);
-		const hash = await wallet.writeContract({
+		console.log(`Withdrawing ${amount} of ${token} from ${vault} to ${to} (signer ${owner.account.address})...`);
+		await evmSend(client, owner, "withdraw", {
 			address: vault,
 			abi: VAULT_ABI,
 			functionName: "ownerWithdraw",
 			args: [token, to, amount],
 		});
-		console.log(`tx: ${hash}`);
 	}
 }
 
@@ -222,80 +260,70 @@ async function evmDrainAll(args) {
 	const policy = requireArg(args, "policy");
 	const tokens = (args.tokens || "").split(",").filter(Boolean);
 	const destination = requireArg(args, "to-address");
-	const senderKey = requireEnv("ZERORISK_SENDER_KEY");
-	const ownerKey = requireEnv("ZERORISK_OWNER_KEY");
+	const senderKey = requireEnv("QUANTA_SENDER_KEY");
+	const ownerKey = requireEnv("QUANTA_OWNER_KEY");
 
 	const client = await evmClient(rpc);
 	const sender = await evmWalletClient(rpc, senderKey);
 	const owner = await evmWalletClient(rpc, ownerKey);
 
-	for (const index of indexRange(args)) {
+	const run = stepRunner();
+	for (const index of indexRange(args)) await run.step(`[${index}]`, async () => {
 		const address = await evmComputeVaultAddress(client, factory, policy, index);
 		let deployed = await evmIsDeployed(client, factory, policy, index);
 		const nativeBalance = await client.getBalance({ address });
 
+		// A failed balance read must fail this vault, never count as "empty": the
+		// customer would walk away from a vault that still holds money.
 		const tokenBalances = {};
 		for (const token of tokens) {
-			try {
-				tokenBalances[token] = await client.readContract({
-					address: token,
-					abi: ERC20_ABI,
-					functionName: "balanceOf",
-					args: [address],
-				});
-			} catch {
-				tokenBalances[token] = 0n;
-			}
+			tokenBalances[token] = await client.readContract({
+				address: token,
+				abi: ERC20_ABI,
+				functionName: "balanceOf",
+				args: [address],
+			});
 		}
 		const hasAnyFunds = nativeBalance > 0n || Object.values(tokenBalances).some((b) => b > 0n);
 		if (!hasAnyFunds) {
 			console.log(`[${index}] ${address} — empty, skipping`);
-			continue;
+			return;
 		}
 
 		if (!deployed) {
 			console.log(`[${index}] ${address} — undeployed but holds funds, deploying via public factory...`);
-			const deployHash = await sender.wallet.writeContract({
+			// evmSend waits for the deploy to actually confirm before the
+			// withdrawal below: otherwise that call gets its gas estimated
+			// against stale pre-deploy state (vault still looks codeless).
+			await evmSend(client, sender, `[${index}] deploy`, {
 				address: factory,
 				abi: FACTORY_ABI,
 				functionName: "deployVault",
 				args: [policy, index],
 			});
-			console.log(`[${index}] deploy tx: ${deployHash}`);
-			// Must wait for the deploy to actually confirm before withdrawing:
-			// otherwise the withdraw call below gets its gas estimated against
-			// stale pre-deploy state (vault still looks codeless), and if both
-			// land in the same block it reverts out-of-gas against the now-real
-			// bytecode instead of succeeding.
-			const deployReceipt = await client.waitForTransactionReceipt({ hash: deployHash });
-			if (deployReceipt.status !== "success") {
-				console.log(`[${index}] deploy tx failed, skipping withdraw for this vault`);
-				continue;
-			}
 			deployed = true;
 		}
 
 		if (nativeBalance > 0n) {
-			const hash = await owner.wallet.writeContract({
+			await run.step(`[${index}] withdraw ${nativeBalance} wei`, (label) => evmSend(client, owner, label, {
 				address,
 				abi: VAULT_ABI,
 				functionName: "ownerWithdrawNative",
 				args: [destination, nativeBalance],
-			});
-			console.log(`[${index}] native withdraw tx: ${hash} (${nativeBalance} wei)`);
+			}));
 		}
 		for (const [token, balance] of Object.entries(tokenBalances)) {
 			if (balance > 0n) {
-				const hash = await owner.wallet.writeContract({
+				await run.step(`[${index}] withdraw ${balance} of ${token}`, (label) => evmSend(client, owner, label, {
 					address,
 					abi: VAULT_ABI,
 					functionName: "ownerWithdraw",
 					args: [token, destination, balance],
-				});
-				console.log(`[${index}] token withdraw tx: ${hash} (${token}: ${balance})`);
+				}));
 			}
 		}
-	}
+	});
+	run.finish();
 }
 
 // ---------------------------------------------------------------------
@@ -314,8 +342,9 @@ async function evmDrainAll(args) {
 const TRON_ZERO_ADDRESS = "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb";
 
 // tronweb's default feeLimit (when .send() is called with no options) is far
-// too low for these calls -- a vault deploy alone needs ~1.64M energy
-// (~164 TRX at the standard 100 sun/energy burn rate). Every write in this
+// too low for these calls. A vault deploy needs ~72k energy with the current
+// factory (~7 TRX at 100 sun/energy) and ~1.64M with the first two (~164 TRX),
+// which this script still has to be able to empty. Every write in this
 // file uses one generous shared cap; underlying energy actually consumed is
 // what gets charged, so this only bounds the worst case, it doesn't spend it.
 const TRON_FEE_LIMIT = 300_000_000; // 300 TRX
@@ -339,7 +368,7 @@ function tronAbiFunction(abi, name) {
 // (e.g. ['0x41...', vault: '0x41...']) rather than a plain string. Passing
 // that whole object to address.fromHex() doesn't throw -- it just silently
 // returns the object unchanged, producing a garbage "address" downstream.
-function unwrapAddress(result) {
+function unwrapSingle(result) {
 	return Array.isArray(result) ? result[0] : result;
 }
 
@@ -358,13 +387,25 @@ async function waitForTronConfirmation(tronWeb, txID, { timeoutMs = 60000, inter
 	throw new Error(`Timed out waiting for confirmation of ${txID}`);
 }
 
+// TRON counterpart of evmSend: broadcast, wait, and throw unless the contract
+// call itself succeeded.
+async function tronSend(tronWeb, label, method) {
+	const tx = await method.send({ feeLimit: TRON_FEE_LIMIT });
+	console.log(`${label} tx: ${tx}`);
+	const info = await waitForTronConfirmation(tronWeb, tx);
+	if (info.receipt.result !== "SUCCESS") {
+		throw new Error(`${label} FAILED on-chain (${info.receipt.result ?? "no result"}): ${tx}`);
+	}
+	console.log(`${label} confirmed`);
+}
+
 async function tronDerive(args) {
 	const tronWeb = await tronClient(requireArg(args, "rpc"));
 	const factory = requireArg(args, "factory");
 	const policy = requireArg(args, "policy");
 	const contract = await tronWeb.contract(FACTORY_ABI, factory);
 	for (const index of indexRange(args)) {
-		const address = unwrapAddress(await contract.computeVaultAddress(policy, index).call());
+		const address = unwrapSingle(await contract.computeVaultAddress(policy, index).call());
 		console.log(`${index}\t${tronWeb.address.fromHex(address)}`);
 	}
 }
@@ -378,9 +419,9 @@ async function tronScan(args) {
 	const report = [];
 
 	for (const index of indexRange(args)) {
-		const addressHex = unwrapAddress(await factoryContract.computeVaultAddress(policy, index).call());
+		const addressHex = unwrapSingle(await factoryContract.computeVaultAddress(policy, index).call());
 		const address = tronWeb.address.fromHex(addressHex);
-		const deployed = await factoryContract.isDeployed(policy, index).call();
+		const deployed = unwrapSingle(await factoryContract.isDeployed(policy, index).call());
 		const nativeBalance = await tronWeb.trx.getBalance(address);
 		const balances = { native: String(nativeBalance) };
 		for (const token of tokens) {
@@ -402,13 +443,12 @@ async function tronDeploy(args) {
 	const factory = requireArg(args, "factory");
 	const policy = requireArg(args, "policy");
 	const index = requireArg(args, "index");
-	const key = requireEnv("ZERORISK_SENDER_KEY");
+	const key = requireEnv("QUANTA_SENDER_KEY");
 
 	const tronWeb = await tronClient(rpc, key);
 	const contract = await tronWeb.contract(FACTORY_ABI, factory);
 	console.log(`Deploying vault index ${index} under policy ${policy} on TRON...`);
-	const tx = await contract.deployVault(policy, index).send({ feeLimit: TRON_FEE_LIMIT });
-	console.log(`tx: ${tx}`);
+	await tronSend(tronWeb, "deploy", contract.deployVault(policy, index));
 }
 
 async function tronWithdraw(args) {
@@ -417,7 +457,7 @@ async function tronWithdraw(args) {
 	const token = requireArg(args, "token");
 	const to = requireArg(args, "to");
 	const amountArg = requireArg(args, "amount");
-	const key = requireEnv("ZERORISK_OWNER_KEY");
+	const key = requireEnv("QUANTA_OWNER_KEY");
 
 	const tronWeb = await tronClient(rpc, key);
 	const vaultContract = await tronWeb.contract(VAULT_ABI, vault);
@@ -425,14 +465,12 @@ async function tronWithdraw(args) {
 	if (token === "native") {
 		const amount = amountArg === "max" ? await tronWeb.trx.getBalance(vault) : amountArg;
 		console.log(`Withdrawing ${amount} sun native from ${vault} to ${to}...`);
-		const tx = await vaultContract.ownerWithdrawNative(to, amount).send({ feeLimit: TRON_FEE_LIMIT });
-		console.log(`tx: ${tx}`);
+		await tronSend(tronWeb, "withdraw", vaultContract.ownerWithdrawNative(to, amount));
 	} else {
 		const tokenContract = await tronWeb.contract(ERC20_ABI, token);
 		const amount = amountArg === "max" ? await tokenContract.balanceOf(vault).call() : amountArg;
 		console.log(`Withdrawing ${amount} of ${token} from ${vault} to ${to}...`);
-		const tx = await vaultContract.ownerWithdraw(token, to, amount).send({ feeLimit: TRON_FEE_LIMIT });
-		console.log(`tx: ${tx}`);
+		await tronSend(tronWeb, "withdraw", vaultContract.ownerWithdraw(token, to, amount));
 	}
 }
 
@@ -442,58 +480,49 @@ async function tronDrainAll(args) {
 	const policy = requireArg(args, "policy");
 	const tokens = (args.tokens || "").split(",").filter(Boolean);
 	const destination = requireArg(args, "to-address");
-	const senderKey = requireEnv("ZERORISK_SENDER_KEY");
-	const ownerKey = requireEnv("ZERORISK_OWNER_KEY");
+	const senderKey = requireEnv("QUANTA_SENDER_KEY");
+	const ownerKey = requireEnv("QUANTA_OWNER_KEY");
 
 	const senderTron = await tronClient(rpc, senderKey);
 	const ownerTron = await tronClient(rpc, ownerKey);
 	const factoryContract = await senderTron.contract(FACTORY_ABI, factory);
 
-	for (const index of indexRange(args)) {
-		const addressHex = unwrapAddress(await factoryContract.computeVaultAddress(policy, index).call());
+	const run = stepRunner();
+	for (const index of indexRange(args)) await run.step(`[${index}]`, async () => {
+		const addressHex = unwrapSingle(await factoryContract.computeVaultAddress(policy, index).call());
 		const address = senderTron.address.fromHex(addressHex);
-		let deployed = await factoryContract.isDeployed(policy, index).call();
+		let deployed = unwrapSingle(await factoryContract.isDeployed(policy, index).call());
 		const nativeBalance = BigInt(await senderTron.trx.getBalance(address));
 
+		// Same rule as evmDrainAll: an unreadable balance fails the vault.
 		const tokenBalances = {};
 		for (const token of tokens) {
-			try {
-				const tokenContract = await senderTron.contract(ERC20_ABI, token);
-				tokenBalances[token] = BigInt(await tokenContract.balanceOf(address).call());
-			} catch {
-				tokenBalances[token] = 0n;
-			}
+			const tokenContract = await senderTron.contract(ERC20_ABI, token);
+			tokenBalances[token] = BigInt(unwrapSingle(await tokenContract.balanceOf(address).call()));
 		}
 		const hasAnyFunds = nativeBalance > 0n || Object.values(tokenBalances).some((b) => b > 0n);
 		if (!hasAnyFunds) {
 			console.log(`[${index}] ${address} — empty, skipping`);
-			continue;
+			return;
 		}
 
 		if (!deployed) {
 			console.log(`[${index}] ${address} — undeployed but holds funds, deploying via public factory...`);
-			const tx = await factoryContract.deployVault(policy, index).send({ feeLimit: TRON_FEE_LIMIT });
-			console.log(`[${index}] deploy tx: ${tx}`);
-			const info = await waitForTronConfirmation(senderTron, tx);
-			if (info.receipt.result && info.receipt.result !== "SUCCESS") {
-				console.log(`[${index}] deploy tx failed (${info.receipt.result}), skipping withdraw for this vault`);
-				continue;
-			}
+			await tronSend(senderTron, `[${index}] deploy`, factoryContract.deployVault(policy, index));
 			deployed = true;
 		}
 
 		const vaultContract = await ownerTron.contract(VAULT_ABI, address);
 		if (nativeBalance > 0n) {
-			const tx = await vaultContract.ownerWithdrawNative(destination, nativeBalance.toString()).send({ feeLimit: TRON_FEE_LIMIT });
-			console.log(`[${index}] native withdraw tx: ${tx} (${nativeBalance} sun)`);
+			await run.step(`[${index}] withdraw ${nativeBalance} sun`, (label) => tronSend(ownerTron, label, vaultContract.ownerWithdrawNative(destination, nativeBalance.toString())));
 		}
 		for (const [token, balance] of Object.entries(tokenBalances)) {
 			if (balance > 0n) {
-				const tx = await vaultContract.ownerWithdraw(token, destination, balance.toString()).send({ feeLimit: TRON_FEE_LIMIT });
-				console.log(`[${index}] token withdraw tx: ${tx} (${token}: ${balance})`);
+				await run.step(`[${index}] withdraw ${balance} of ${token}`, (label) => tronSend(ownerTron, label, vaultContract.ownerWithdraw(token, destination, balance.toString())));
 			}
 		}
-	}
+	});
+	run.finish();
 }
 
 // ---------------------------------------------------------------------

@@ -2,18 +2,18 @@
 pragma solidity 0.8.24;
 
 import {IERC20} from "openzeppelin-contracts/token/ERC20/IERC20.sol";
-import {ZeroRiskBase} from "./ZeroRiskBase.t.sol";
-import {ZeroRiskVault} from "../src/ZeroRiskVault.sol";
+import {QuantaBase} from "./QuantaBase.t.sol";
+import {QuantaVault} from "../src/QuantaVault.sol";
 import {MockERC20} from "./mocks/MockERC20.sol";
 import {GPv2Order} from "../src/libraries/GPv2Order.sol";
 
 /// @notice authorizeSwap is only reachable end-to-end against a real (or
 ///         forked) GPv2Settlement deployment -- see the plan's Phase 9 gate.
-///         These tests cover everything within Zero Risk's own control: the
+///         These tests cover everything within Quanta's own control: the
 ///         constraint checks that must reject a bypass attempt before the
 ///         call ever reaches CoW's contracts.
-contract ZeroRiskSwapTest is ZeroRiskBase {
-    ZeroRiskVault internal vault;
+contract QuantaSwapTest is QuantaBase {
+    QuantaVault internal vault;
     MockERC20 internal buyToken;
 
     function setUp() public override {
@@ -27,8 +27,8 @@ contract ZeroRiskSwapTest is ZeroRiskBase {
         vm.stopPrank();
     }
 
-    function _constraints(address receiver) internal view returns (ZeroRiskVault.SwapConstraints memory) {
-        return ZeroRiskVault.SwapConstraints({
+    function _constraints(address receiver) internal view returns (QuantaVault.SwapConstraints memory) {
+        return QuantaVault.SwapConstraints({
             sellToken: address(token),
             buyToken: address(buyToken),
             sellAmount: 100e6,
@@ -46,58 +46,58 @@ contract ZeroRiskSwapTest is ZeroRiskBase {
         vm.prank(owner);
         policy.setSwapEnabled(false);
 
-        ZeroRiskVault fresh = _deployVault(1);
+        QuantaVault fresh = _deployVault(1);
         token.mint(address(fresh), 100e6);
         vm.prank(operator);
-        vm.expectRevert(ZeroRiskVault.SwapDisabled.selector);
+        vm.expectRevert(QuantaVault.SwapDisabled.selector);
         fresh.authorizeSwap(_constraints(treasury));
     }
 
     function test_authorizeSwap_rejectsReceiverOutsideAllowlist() public {
         address rogueReceiver = makeAddr("rogueReceiver");
         vm.prank(operator);
-        vm.expectRevert(abi.encodeWithSelector(ZeroRiskVault.DestinationNotAllowed.selector, rogueReceiver));
+        vm.expectRevert(abi.encodeWithSelector(QuantaVault.DestinationNotAllowed.selector, rogueReceiver));
         vault.authorizeSwap(_constraints(rogueReceiver));
     }
 
     function test_authorizeSwap_rejectsUnsupportedSellToken() public {
         MockERC20 rogue = new MockERC20("Rogue", "RG");
-        ZeroRiskVault.SwapConstraints memory c = _constraints(treasury);
+        QuantaVault.SwapConstraints memory c = _constraints(treasury);
         c.sellToken = address(rogue);
         vm.prank(operator);
-        vm.expectRevert(abi.encodeWithSelector(ZeroRiskVault.TokenNotSupported.selector, address(rogue)));
+        vm.expectRevert(abi.encodeWithSelector(QuantaVault.TokenNotSupported.selector, address(rogue)));
         vault.authorizeSwap(c);
     }
 
     function test_authorizeSwap_rejectsUnsupportedBuyToken() public {
         MockERC20 rogue = new MockERC20("Rogue", "RG");
-        ZeroRiskVault.SwapConstraints memory c = _constraints(treasury);
+        QuantaVault.SwapConstraints memory c = _constraints(treasury);
         c.buyToken = address(rogue);
         vm.prank(operator);
-        vm.expectRevert(abi.encodeWithSelector(ZeroRiskVault.TokenNotSupported.selector, address(rogue)));
+        vm.expectRevert(abi.encodeWithSelector(QuantaVault.TokenNotSupported.selector, address(rogue)));
         vault.authorizeSwap(c);
     }
 
     function test_authorizeSwap_rejectsExpiredOrder() public {
-        ZeroRiskVault.SwapConstraints memory c = _constraints(treasury);
+        QuantaVault.SwapConstraints memory c = _constraints(treasury);
         c.validTo = uint32(block.timestamp);
         vm.warp(block.timestamp + 1);
         vm.prank(operator);
-        vm.expectRevert(ZeroRiskVault.OrderAlreadyExpired.selector);
+        vm.expectRevert(QuantaVault.OrderAlreadyExpired.selector);
         vault.authorizeSwap(c);
     }
 
     function test_authorizeSwap_rejectsTtlTooLong() public {
-        ZeroRiskVault.SwapConstraints memory c = _constraints(treasury);
+        QuantaVault.SwapConstraints memory c = _constraints(treasury);
         c.validTo = uint32(block.timestamp + vault.MAX_ORDER_TTL() + 1);
         vm.prank(operator);
-        vm.expectRevert(ZeroRiskVault.OrderTtlTooLong.selector);
+        vm.expectRevert(QuantaVault.OrderTtlTooLong.selector);
         vault.authorizeSwap(c);
     }
 
     function test_authorizeSwap_onlyOperator() public {
         vm.prank(attacker);
-        vm.expectRevert(ZeroRiskVault.NotOperator.selector);
+        vm.expectRevert(QuantaVault.NotOperator.selector);
         vault.authorizeSwap(_constraints(treasury));
     }
 
@@ -108,7 +108,7 @@ contract ZeroRiskSwapTest is ZeroRiskBase {
     function test_authorizeSwap_cannotBypassDestinationAllowlist_evenAsSoleAttackerLever() public {
         address attackerAddress = makeAddr("attackerReceiver");
         vm.prank(operator); // simulates a fully compromised operator key
-        vm.expectRevert(abi.encodeWithSelector(ZeroRiskVault.DestinationNotAllowed.selector, attackerAddress));
+        vm.expectRevert(abi.encodeWithSelector(QuantaVault.DestinationNotAllowed.selector, attackerAddress));
         vault.authorizeSwap(_constraints(attackerAddress));
     }
 
@@ -120,7 +120,7 @@ contract ZeroRiskSwapTest is ZeroRiskBase {
         vault.revokeSwapApproval(address(token));
 
         vm.prank(attacker);
-        vm.expectRevert(ZeroRiskVault.NotOwnerOrOperator.selector);
+        vm.expectRevert(QuantaVault.NotOwnerOrOperator.selector);
         vault.revokeSwapApproval(address(token));
     }
 

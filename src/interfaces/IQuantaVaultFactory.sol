@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.24;
 
-interface IZeroRiskVaultFactory {
+interface IQuantaVaultFactory {
     /// @notice Deterministic address of the vault at `index` under `policy`.
     ///         Pure function of (factory, policy, index) — computable before
     ///         deployment and identical regardless of who calls it.

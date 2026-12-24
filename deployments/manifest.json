@@ -7,14 +7,15 @@
 			"network": "sepolia",
 			"chainId": 11155111,
 			"kind": "testnet",
-			"status": "verified",
+			"status": "superseded",
+			"supersededReason": "Vaults from this factory check transfer()'s return value, so tokens that return false on success (real TRON USDT) can never leave them. Do not assign new deposit addresses from it. See AUDIT_SCOPE.md section 12.",
 			"create2Prefix": "0xff",
 			"factory": "0x7743268cBc1E159844eE6EEffC7080e0048EC59a",
 			"deployBlock": 11538797,
 			"deployTxHash": "0x0f01801e49ddb915d1b9dee91fbf3399f64c09840cdd01fda46cc46172ef2446",
 			"verified": true,
 			"explorerUrl": "https://sepolia.etherscan.io/address/0x7743268cBc1E159844eE6EEffC7080e0048EC59a#code",
-			"bytecodeHash": "0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470",
+			"bytecodeHash": "0x9608538d32e7ad27bbbe42a06c8a9ec21e94b0b0b89d099ecb0d97c0e14ec4be",
 			"deployedAt": "2026-08-21T22:02:39Z",
 			"verifiedAt": "2026-08-21T22:08:42Z",
 			"addressDerivationVerified": true,
@@ -60,9 +61,9 @@
 				"cancelRecoveryTxHash": "0x2f4b8ca03ee6532006f6731c43933ec20f69dd22ebf85dda1a9af93d2eeeb49a",
 				"result": "proposeRecovery correctly snapshotted policy.backupWallet() and set a 48h timelock. An immediate executeRecovery attempt reverted with RecoveryTimelockNotElapsed on the real deployed contract, not just in the Foundry test suite. A non-owner (operator) cancelRecovery attempt reverted with NotOwner; the actual owner's cancelRecovery succeeded and cleared pendingRecovery. Full post-timelock successful execution is not re-tested live (48h wait is impractical on a live testnet run) -- that path is already covered by the Foundry invariant suite using time-warp cheatcodes; this live test's purpose was only to confirm the deployed bytecode's guards behave identically to the test suite, which they do."
 			},
-			"zeroriskctlIndependentExitTest": {
-				"scope": "cli/zeroriskctl.mjs run against live Sepolia contracts with no FreezeRadar backend/service involved at any point -- this is the plan's single most critical test: the customer's exit path if FreezeRadar disappears entirely.",
-				"scanCommandConfirmed": "zeroriskctl scan correctly reported deployed=true/false per vault and exact native/token balances across indices 0-4, including the undeployed index-3 vault holding 500000000000000 wei.",
+			"quantactlIndependentExitTest": {
+				"scope": "cli/quantactl.mjs run against live Sepolia contracts with no FreezeRadar backend/service involved at any point -- this is the plan's single most critical test: the customer's exit path if FreezeRadar disappears entirely.",
+				"scanCommandConfirmed": "quantactl scan correctly reported deployed=true/false per vault and exact native/token balances across indices 0-4, including the undeployed index-3 vault holding 500000000000000 wei.",
 				"bugFound": {
 					"description": "drain-all's deploy-then-withdraw sequence had a race condition: it called deployVault and then immediately called ownerWithdrawNative without waiting for the deploy to confirm. viem's gas estimation for the withdraw ran against the still-pending (codeless) state, producing an under-estimated gas limit; when both transactions landed in the same block, the withdraw executed against the now-real bytecode and reverted out-of-gas.",
 					"discoveredTxHashes": {
@@ -70,7 +71,7 @@
 						"failedWithdrawTxHash": "0xf37db5b0da3d5a12cf9311953c0829c7c5c402383d0c4e367949094080e77b90",
 						"failedWithdrawStatus": "reverted (status 0), gasUsed 22915 -- both txs in block 11539096, deploy at index 119 / withdraw at index 120"
 					},
-					"impact": "Hit exactly the scenario the tool exists to handle: an undeployed vault holding funds. The funds were not lost (still sat in the vault, recoverable via a separate withdraw call once the vault was confirmed deployed -- done manually via `zeroriskctl withdraw`, tx 0x5d7ffc557b6964e8e5342668cc2b5b13e33a94a8cc51df5e2aac71b252402de8), but drain-all's core promise -- one command safely drains everything including undeployed vaults -- did not hold without this fix.",
+					"impact": "Hit exactly the scenario the tool exists to handle: an undeployed vault holding funds. The funds were not lost (still sat in the vault, recoverable via a separate withdraw call once the vault was confirmed deployed -- done manually via `quantactl withdraw`, tx 0x5d7ffc557b6964e8e5342668cc2b5b13e33a94a8cc51df5e2aac71b252402de8), but drain-all's core promise -- one command safely drains everything including undeployed vaults -- did not hold without this fix.",
 					"fix": "Added a wait for the deploy transaction's confirmed receipt before proceeding to withdraw, on both chains: client.waitForTransactionReceipt() on the EVM path, and a new waitForTronConfirmation() polling helper (poll wallet/getTransactionInfo until a receipt exists) on the TRON path, since TRON has no gas-estimation step but the identical race exists.",
 					"fixVerifiedTxHashes": {
 						"depositTxHash": "0x1a38019139233ba3514bddced12026152dd5fa999794a60d3752f7ac115e22d9",
@@ -96,7 +97,8 @@
 			"network": "nile",
 			"chainId": null,
 			"kind": "testnet",
-			"status": "deployed_unverified",
+			"status": "superseded",
+			"supersededReason": "Real USDT sent to a vault from this factory is locked permanently: sweep, ownerWithdraw and executeRecovery all revert. Do not assign deposit addresses from it. See AUDIT_SCOPE.md section 12.",
 			"create2Prefix": "0x41",
 			"factory": "TGKAtkBczajDSAYgixD3rT9AzC1Quj8356",
 			"factoryHex": "41459750451584b61b4865826f987a9c2b03115905",
@@ -162,8 +164,8 @@
 				"ownerCancelRecoveryTxHash": "f17fb1efc2db3dcd58c92ecca1af44d3bfe2b19b2f916f0cc721072dd89cf468",
 				"result": "Guardian recovery guards confirmed identical to Sepolia on the real Nile-deployed contract: timelock rejection and owner-only cancellation both hold. Full post-timelock execution not re-tested live for the same reason as Sepolia (48h wait) -- covered by the Foundry invariant suite."
 			},
-			"zeroriskctlTronBugs": {
-				"scope": "Independently exercising cli/zeroriskctl.mjs's TRON path for the first time (it had only been used on EVM so far) surfaced three real bugs, all now fixed and re-verified live on Nile. None were contract bugs -- all were in the CLI's TRON integration.",
+			"quantactlTronBugs": {
+				"scope": "Independently exercising cli/quantactl.mjs's TRON path for the first time (it had only been used on EVM so far) surfaced three real bugs, all now fixed and re-verified live on Nile. None were contract bugs -- all were in the CLI's TRON integration.",
 				"bug1_missingReadContext": {
 					"description": "tronClient() never set an address on the TronWeb instance when no private key was given. derive and scan are documented as needing no key at all, but TronGrid's triggerconstantcontract requires SOME owner_address even for pure view calls -- so both commands failed outright with 'owner_address isn't set' before any real testing.",
 					"fix": "tronClient() now calls tronWeb.setAddress() with the well-known TRON zero address when no private key is supplied, giving read-only calls a context without implying any real signer."
@@ -176,12 +178,65 @@
 					"description": "None of the six TRON .send() calls (tronDeploy, tronWithdraw x2, tronDrainAll's deploy + withdraw x2) specified a feeLimit, so tronweb fell back to its low default. A real vault deploy needs ~1.64M energy (~164 TRX); withdraw needs much less but still more than the default covers. Both deploy and withdraw failed OUT_OF_ENERGY in live testing, burning real TRX fee with no effect -- funds were never at risk (still sat recoverably in the vault) but drain-all did not complete without operator intervention.",
 					"fix": "Added a single shared TRON_FEE_LIMIT = 300 TRX constant, generous enough to cover the heaviest call (deploy) with margin, applied to all six .send() sites. feeLimit only bounds the worst case; actual energy consumed is what's charged."
 				},
-				"verification": "After all three fixes: zeroriskctl derive and scan both ran correctly on Nile with zero private keys, using only --rpc/--factory/--policy (scan correctly reported index 0 deployed with 10 TRX, index 3 undeployed with 15 TRX). zeroriskctl drain-all --chain tron then correctly withdrew both -- including deploying the undeployed index-3 vault first -- with every transaction confirmed SUCCESS via wallet/gettransactioninfobyid, and the backup destination receiving the full 25 TRX (10 + 15) across both vaults.",
+				"verification": "After all three fixes: quantactl derive and scan both ran correctly on Nile with zero private keys, using only --rpc/--factory/--policy (scan correctly reported index 0 deployed with 10 TRX, index 3 undeployed with 15 TRX). quantactl drain-all --chain tron then correctly withdrew both -- including deploying the undeployed index-3 vault first -- with every transaction confirmed SUCCESS via wallet/gettransactioninfobyid, and the backup destination receiving the full 25 TRX (10 + 15) across both vaults.",
 				"verificationTxHashes": {
 					"index0WithdrawTxHash": "d056a3b9784d486bbd1918a81607e8ecae2a9c0c05ffbc9783256d36457ef381",
 					"index3DeployTxHash": "ddecdbcbfb13c0e8d0f6bc0c5652f87e525cb080e1585f2cf05cd61f6d65cdc9",
 					"index3WithdrawTxHash": "1f4341ae3c1ea72acec42c5b49ff3c138e40c112c5a564ff67161358ef04c8ad"
 				}
+			}
+		},
+		{
+			"network": "sepolia",
+			"chainId": 11155111,
+			"kind": "testnet",
+			"status": "superseded",
+			"supersededReason": "Older contract version without clones, withdrawFromVaults and ownerExecute. Vaults from it work and can be emptied; do not assign new deposit addresses from it. See AUDIT_SCOPE.md section 12.",
+			"create2Prefix": "0xff",
+			"factory": "0x219a7ED9b8aE5FE1d54b34FCBa57ac98a9449cfb",
+			"deployBlock": 12386851,
+			"deployTxHash": "0x376f44cca6375724619cabbab88f72e8adf1292eb4a36c1842a1af410a727800",
+			"verified": false,
+			"explorerUrl": "https://sepolia.etherscan.io/address/0x219a7ED9b8aE5FE1d54b34FCBa57ac98a9449cfb",
+			"bytecodeHash": "0xd36dedeb372d3931bb2fa96e3f3f421234186bccd1268d9233d0de2230abbce5",
+			"deployedAt": "2026-12-22T02:26:00Z",
+			"addressDerivationVerified": true,
+			"note": "Contract version that compares balances instead of trusting transfer()'s return value. Built on 2026-12-22 from source that was never published; not verified on Etherscan.",
+			"backendEndToEndTest": {
+				"testUsdt": "0x343d041aed9892b7089af6bd76fbea4145fde375 (Tether's mainnet runtime code, owned by the test deployer)",
+				"testPolicy": "0xce81d9c06a0fb272cd26df5f08d0955c3306db7e",
+				"testVault": "0x2BA1D89d25D7c8eE4db260AD73fF9b60c5505020",
+				"depositUsdtTxHash": "0x6daed5ce6a46425e699f7c5f306742c46dcad358e8930dc77b1b65aa80876016",
+				"depositEthTxHash": "0x5766e906acc18729c587cf7d4219b0b416ee58492c720b47b9235f8f5a0e523a",
+				"deployVaultTxHash": "0xc2a4ada3e7c1a8d9c016c7cf32f62327118acbc2eceb9efdc2641b570f908e85",
+				"sweepTxHash": "0xa75421e314752b9af7ff0f676d5ef35823bd29409faf86af255cfe214fd32c1c",
+				"sweepNativeTxHash": "0xb8254d1d18745ca37105a94625276c01e43a469bd586081e8c49dba107d5d7ef",
+				"result": "The real FreezeRadar backend reserved the address, credited 250 test USDT and 0.02 ETH, deployed the vault and swept both to the treasury in full. Simulated sweeps to an attacker, by a stranger and by the operator, reverted. deployVault used 12,865,451 gas here against about 1.8 million on a local chain: Sepolia already charges far more for new contract code than mainnet does today."
+			}
+		},
+		{
+			"network": "sepolia",
+			"chainId": 11155111,
+			"kind": "testnet",
+			"status": "active",
+			"create2Prefix": "0xff",
+			"factory": "0x27d0a2bb4Cf3aab2D0102f14844A9d89F1b9C28c",
+			"deployBlock": 12388721,
+			"deployTxHash": "0x9e23a0d848a4978d5685e3b0acb07635cfd9cbae12bf06095cfde4804f6a010f",
+			"verified": false,
+			"explorerUrl": "https://sepolia.etherscan.io/address/0x27d0a2bb4Cf3aab2D0102f14844A9d89F1b9C28c",
+			"bytecodeHash": "0xa99b527d74412697c6d3b009a32f700162d34030991ff89a3d7a9c8250102cc1",
+			"deployedAt": "2026-12-22T09:06:00Z",
+			"note": "Current contract version: vaults are clones, the factory creates policies. Built on 2026-12-22 from the source that was published on 2026-12-24 under the name Quanta; not verified on Etherscan yet.",
+			"ownerExitTest": {
+				"testPolicy": "0x5516b1a7e9EcfBA8cCBd9bfdBA8976CDc20371df",
+				"testVault": "0xfF07E324878Ed791Fa7c09444489c017A03beB6F",
+				"testToken": "0x8f01a7a59f7ab8a6a1c987444e9ba19360985559",
+				"operatorSweepTxHash": "0x2aaceacf85036599c3aff5e51e9c006539a0e8b03dbf1f10133125dfa7860be3",
+				"refundToSenderTxHash": "0x1b68b6b41feefebd6c7b97b5f13c38c0d426f53ac3379e4fc9312e69b2815127",
+				"ownerNativeExitTxHash": "0x3ea1ef1d126f83d658e2b22696440f634a5bfba406edaf1944825a6b093f021e",
+				"secondVaultDeployTxHash": "0x13ec1ef89ee26d9c6368788a8ee9eb21f9d090e9b4d15403c4ff41708a228880",
+				"result": "The operator collected into the treasury; the owner sent a payment back to its sender from the policy in one transaction and took the native coin out. Deploying a further vault used 397,306 gas against 12,865,451 for the previous version."
 			}
 		},
 		{

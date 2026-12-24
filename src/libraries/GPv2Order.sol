@@ -5,7 +5,7 @@ import {IERC20} from "openzeppelin-contracts/token/ERC20/IERC20.sol";
 
 /// @title GPv2Order
 /// @notice Reproduces CoW Protocol's order struct hash and order UID packing
-///         (see cowprotocol/contracts `GPv2Order.sol`), so a Zero Risk vault
+///         (see cowprotocol/contracts `GPv2Order.sol`), so a Quanta vault
 ///         can independently derive the exact `orderUid` that corresponds to
 ///         a given set of order terms — instead of trusting an operator-
 ///         supplied UID that might not actually match what gets settled.
