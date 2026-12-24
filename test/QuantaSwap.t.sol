@@ -7,11 +7,8 @@ import {QuantaVault} from "../src/QuantaVault.sol";
 import {MockERC20} from "./mocks/MockERC20.sol";
 import {GPv2Order} from "../src/libraries/GPv2Order.sol";
 
-/// @notice authorizeSwap is only reachable end-to-end against a real (or
-///         forked) GPv2Settlement deployment -- see the plan's Phase 9 gate.
-///         These tests cover everything within Quanta's own control: the
-///         constraint checks that must reject a bypass attempt before the
-///         call ever reaches CoW's contracts.
+/// @notice Checks that a bad swap is refused before CoW's contract is called.
+///         A full swap still has to be tested against the real contract.
 contract QuantaSwapTest is QuantaBase {
     QuantaVault internal vault;
     MockERC20 internal buyToken;
@@ -39,10 +36,7 @@ contract QuantaSwapTest is QuantaBase {
     }
 
     function test_authorizeSwap_disabledByDefault() public {
-        // setUp() opts this contract's shared policy into swaps for the rest
-        // of the suite -- explicitly turn it back off to exercise the
-        // default-disabled path itself, rather than relying on a policy that
-        // never called setSwapEnabled(true) at all.
+        // setUp() switched swaps on.
         vm.prank(owner);
         policy.setSwapEnabled(false);
 
@@ -101,13 +95,10 @@ contract QuantaSwapTest is QuantaBase {
         vault.authorizeSwap(_constraints(treasury));
     }
 
-    /// @dev Even a fully compromised operator cannot use authorizeSwap as a
-    ///      withdrawal route to an address outside the policy's own
-    ///      allowlist -- the receiver check runs before anything reaches
-    ///      GPv2Settlement.
+    /// @dev A stolen operator key cannot use a swap to send money elsewhere.
     function test_authorizeSwap_cannotBypassDestinationAllowlist_evenAsSoleAttackerLever() public {
         address attackerAddress = makeAddr("attackerReceiver");
-        vm.prank(operator); // simulates a fully compromised operator key
+        vm.prank(operator);
         vm.expectRevert(abi.encodeWithSelector(QuantaVault.DestinationNotAllowed.selector, attackerAddress));
         vault.authorizeSwap(_constraints(attackerAddress));
     }
@@ -124,7 +115,7 @@ contract QuantaSwapTest is QuantaBase {
         vault.revokeSwapApproval(address(token));
     }
 
-    // -- GPv2Order library: internal correctness of the packing/hash shape --
+    // -- GPv2Order --
 
     function test_GPv2Order_packOrderUidParams_layout() public pure {
         bytes32 digest = keccak256("test-digest");

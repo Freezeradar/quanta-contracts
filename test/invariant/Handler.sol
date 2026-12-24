@@ -7,17 +7,8 @@ import {QuantaVault} from "../../src/QuantaVault.sol";
 import {QuantaVaultFactory} from "../../src/QuantaVaultFactory.sol";
 import {MockERC20} from "../mocks/MockERC20.sol";
 
-/// @notice Drives randomized sequences of operator/owner actions against a
-///         fixed policy + vault tree. `policy.operator()` is set to this
-///         contract's own address, so calls this contract makes into a vault
-///         are authorized exactly as a real operator's would be -- no
-///         vm.prank needed, which keeps msg.sender identical to what the
-///         real system would see.
-///
-///         Every successful token/native transfer out of ANY vault is
-///         recorded. The invariant test asserts every recorded recipient is
-///         one of the destinations this contract considers legitimate --
-///         never `badDestination`.
+/// @notice Makes random calls as operator and owner and records every address
+///         that receives money. This contract is itself the operator.
 contract Handler is Test {
     QuantaPolicy public policy;
     QuantaVaultFactory public factory;
@@ -35,9 +26,7 @@ contract Handler is Test {
     address[] public nativeRecipients;
     mapping(address => bool) internal _seenNativeRecipient;
 
-    /// @dev Destinations the owner has explicitly allowlisted mid-run via
-    ///      the real propose/commit timelock flow, tracked so the invariant
-    ///      can recognize them as legitimate.
+    /// @dev Destinations the owner has allowed during the run.
     address[] public ownerAllowlisted;
 
     uint256 public operatorRevokedCount;
@@ -70,9 +59,8 @@ contract Handler is Test {
         return vaults[seed % vaults.length];
     }
 
-    /// @dev destChoice space: [0, vaults.length) = sibling vaults,
-    ///      vaults.length = treasury, vaults.length+1 = backup,
-    ///      vaults.length+2 = badDestination (should always be rejected).
+    /// @dev destChoice: a vault, then the treasury, the backup wallet and
+    ///      badDestination.
     function _pickDestination(uint256 seed) internal view returns (address to, uint256 siblingIndex, bool isSibling) {
         uint256 space = vaults.length + 3;
         uint256 choice = seed % space;
@@ -127,10 +115,7 @@ contract Handler is Test {
         } catch {}
     }
 
-    /// @notice Models the owner legitimately widening the allowlist through
-    ///         the real timelocked flow -- exercised so the invariant suite
-    ///         also covers explicitly-allowlisted third-party destinations,
-    ///         not just treasury/backup/siblings.
+    /// @notice The owner allows another destination and waits the 24 hours.
     function ownerAllowlistBadDestination() external {
         vm.startPrank(owner);
         if (!policy.isAllowedDestination(badDestination)) {

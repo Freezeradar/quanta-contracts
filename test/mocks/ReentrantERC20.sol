@@ -7,9 +7,7 @@ interface IReentryTarget {
     function sweep(address token, address to, uint256 siblingIndex) external;
 }
 
-/// @notice Attempts to re-enter the vault's `sweep` mid-transfer via a
-///         transfer hook, the way a malicious or ERC-777-style token might.
-///         Exercises {QuantaVault}'s `nonReentrant` guard.
+/// @notice Token that calls `sweep` again during a transfer.
 contract ReentrantERC20 is ERC20 {
     address public target;
     address public reentryTo;

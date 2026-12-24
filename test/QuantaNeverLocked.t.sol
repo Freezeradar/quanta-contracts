@@ -39,9 +39,7 @@ contract MockNft {
     }
 }
 
-/// @notice The promise this file tests: nobody but the issuer of a token can
-///         keep a customer from their money. Not FreezeRadar, not a third
-///         party, not a mistake in what was sent.
+/// @notice Only the issuer of a token can keep an owner from their money.
 contract QuantaNeverLockedTest is QuantaBase {
     address internal payer = makeAddr("payer");
     address internal elsewhere = makeAddr("elsewhere");
@@ -158,7 +156,7 @@ contract QuantaNeverLockedTest is QuantaBase {
         usdt.addBlackList(_vaultAddress(0));
 
         vm.startPrank(owner);
-        vm.expectRevert(); // Tether's own contract says no, and only Tether can
+        vm.expectRevert(); // frozen by Tether
         policy.withdrawFromVaults(_one(0, address(usdt), payer, 0));
         policy.withdrawFromVaults(_one(1, address(usdt), elsewhere, 0));
         vm.stopPrank();
@@ -202,7 +200,7 @@ contract QuantaNeverLockedTest is QuantaBase {
         vm.startPrank(owner);
         vm.expectRevert();
         vault.ownerExecute(address(rejecting), 1 ether, "");
-        vm.expectRevert(); // no code there: a silent success would hide a mistake
+        vm.expectRevert(); // no code at this address
         vault.ownerExecute(elsewhere, 0, hex"12345678");
         vault.ownerExecute(elsewhere, 1 ether, "");
         vm.stopPrank();

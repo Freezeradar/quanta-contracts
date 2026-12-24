@@ -17,8 +17,7 @@ contract QuantaVaultFactoryTest is QuantaBase {
     function test_deployVault_isPermissionless() public {
         vm.prank(attacker);
         address deployed = factory.deployVault(address(policy), 5);
-        // deployed by an unrelated caller, but ownership still flows through
-        // the SAME policy -- the attacker gains nothing by paying this gas.
+        // Deployed by a stranger, but the policy decides who owns it.
         assertEq(address(QuantaVault(payable(deployed)).policy()), address(policy));
     }
 
@@ -33,11 +32,8 @@ contract QuantaVaultFactoryTest is QuantaBase {
         assertFalse(factory.isDeployed(address(policy), 99));
     }
 
-    /// @notice The core takeover-resistance property: an attacker cannot
-    ///         make the customer's future deposit address resolve to a vault
-    ///         governed by an attacker-controlled policy. Deploying with a
-    ///         different policy produces a DIFFERENT address entirely --
-    ///         there is no "claim this address first" attack because the
+    /// @notice Another policy gives another address, so nobody can take the
+    ///         address of a customer first.
     ///         address itself is a function of the real policy.
     function test_attackerCannotHijackCustomerAddress() public {
         address customerFutureAddress = factory.computeVaultAddress(address(policy), 0);
@@ -49,18 +45,14 @@ contract QuantaVaultFactoryTest is QuantaBase {
 
         assertNotEq(attackerVault, customerFutureAddress);
 
-        // the customer's real address is still untouched and still resolves
-        // under the customer's own policy when eventually deployed.
+        // The customer's address is still free.
         address realVault = factory.deployVault(address(policy), 0);
         assertEq(realVault, customerFutureAddress);
         assertEq(address(QuantaVault(payable(realVault)).policy()), address(policy));
     }
 
     function test_deployVault_hasNoInitializerFrontRunWindow() public {
-        // There is no separate "initialize" step: policy and index are part of
-        // the vault's own code from the moment it is deployed. Calling deployVault a second time with a *different* policy
-        // for the *same* index is simply a different address -- it cannot
-        // land on top of an existing vault.
+        // Another policy with the same index is another address.
         address v1 = factory.deployVault(address(policy), 0);
         QuantaPolicy policy2 = _createPolicy(owner, treasury, backup, operator, "second");
         address v2 = factory.deployVault(address(policy2), 0);

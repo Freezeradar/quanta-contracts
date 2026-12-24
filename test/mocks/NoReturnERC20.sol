@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.24;
 
-/// @notice USDT-style token: `transfer`/`approve` return nothing at all
+/// @notice Token whose `transfer` and `approve` return nothing, like USDT on Ethereum.
 ///         (no `bool`), which reverts on decode for any contract that
 ///         naively expects a return value. Exercises SafeERC20's handling
 ///         of missing-return-value tokens.

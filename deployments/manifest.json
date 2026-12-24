@@ -1,96 +1,56 @@
 {
-	"$schema": "This file is data only — no contract reads it, and it cannot change any deployed vault's behavior. It exists so customers and FreezeRadar's own backend have one canonical, publicly-auditable source for which addresses are real.",
 	"contractVersion": "1.0.0",
-	"immutable": true,
 	"deployments": [
 		{
 			"network": "sepolia",
 			"chainId": 11155111,
 			"kind": "testnet",
 			"status": "superseded",
-			"supersededReason": "Vaults from this factory check transfer()'s return value, so tokens that return false on success (real TRON USDT) can never leave them. Do not assign new deposit addresses from it. See AUDIT_SCOPE.md section 12.",
+			"supersededReason": "First version. It relies on the return value of transfer(), so tokens that return false on success cannot leave these vaults. Do not use for new addresses.",
 			"create2Prefix": "0xff",
 			"factory": "0x7743268cBc1E159844eE6EEffC7080e0048EC59a",
 			"deployBlock": 11538797,
 			"deployTxHash": "0x0f01801e49ddb915d1b9dee91fbf3399f64c09840cdd01fda46cc46172ef2446",
+			"deployedAt": "2026-08-21T22:02:39Z",
+			"bytecodeHash": "0x9608538d32e7ad27bbbe42a06c8a9ec21e94b0b0b89d099ecb0d97c0e14ec4be",
 			"verified": true,
 			"explorerUrl": "https://sepolia.etherscan.io/address/0x7743268cBc1E159844eE6EEffC7080e0048EC59a#code",
-			"bytecodeHash": "0x9608538d32e7ad27bbbe42a06c8a9ec21e94b0b0b89d099ecb0d97c0e14ec4be",
-			"deployedAt": "2026-08-21T22:02:39Z",
-			"verifiedAt": "2026-08-21T22:08:42Z",
-			"addressDerivationVerified": true,
-			"addressDerivationTest": {
-				"testPolicy": "0x1111111111111111111111111111111111111111",
-				"index": 0,
-				"predictedVault": "0xDF024572089407b78b95E7fCAd90EC91Cb518d3f",
-				"deployTxHash": "0xc10042ed464f57e331adc2420ddc0d74b5523db021641d83ab2f34a95e0e9730",
-				"result": "computeVaultAddress's offline prediction exactly matched the real deployed vault address; confirmed via cast code returning real bytecode at the predicted address."
-			},
-			"note": "Etherscan-verified (source matches deployed bytecode). Deterministic-address derivation cross-checked and confirmed -- see addressDerivationTest.",
-			"nativeSweepTest": {
-				"testPolicy": "0x491d353a31c4f6a707db5944f5ab464cad1b23ce",
-				"testVault": "0x583c6aef62fef5c1ee96c8c515fcea0da412757e",
-				"treasury": "0x25b84A36B38f2c09563D51B9E0EDa5905f4ad4f9",
-				"depositTxHash": "0xdd24fe0e63d65baa0797056681d046113ee1b2e8fe5c3e5198a9291e1f27f752",
-				"depositAmountWei": "10000000000000000",
-				"deployVaultTxHash": "0xee9f1657d174a7f714b86e7bfd0a513f634b2af171eea58aeb5aa05f3b31634f",
-				"sweepNativeTxHash": "0x002124a07aae720689f2bc572f5be567e459b223c3c18a4d3e53268e8a6120fb",
-				"result": "0.01 ETH sent to the deposit vault before it was deployed; confirmed the vault correctly held it uncollectable until deployVault ran, then sweepNative moved the full balance to treasury. Confirmed via before/after balance checks. An earlier sweepNative attempt before deployVault (0x70b89bab235fbf7917577cbef3202837fe338d164d98d2eb0ca7d937379a08aa) was a manual test-sequencing mistake, not a product bug: calling a function on a codeless address is a silent EVM no-op (only 22400 gas used, no state change) -- not a vulnerability, since the real deployVault + sweepNative sequence behaved correctly."
-			},
-			"hierarchySweepTest": {
-				"weeklyVault": "0x91d87a82e08614cEcABA16C0C58146c80dB13681",
-				"weeklyVaultIndex": 1,
-				"monthlyVault": "0x4Dbb5E65625246d5657f31c231315b2215175e24",
-				"monthlyVaultIndex": 2,
-				"depositToDepositVaultTxHash": "0x77ccb832f3f26387f36d606f441686fe3b3e2247236b56f55c8dff3e57bd82cc",
-				"siblingSweepDepositToWeeklyTxHash": "0xeeb6caa01067a1359e21a3e8c2eeb5888149102c10efbfd2a2851ea95f2f2e9d",
-				"deployWeeklyVaultTxHash": "0x97717199bce02055b2623a2aa63c0dc8fd6bfd19986955bc1e000bd6b861d603",
-				"weeklyToTreasurySweepTxHash": "0x0821c2c44e6bc0c5edd117c136f6c7e2ac567c5f6bdae993683c53592d18c01b",
-				"depositToWeeklyVaultTxHash": "0x6415cb8fd5b0258565ad1bbd2404896494602f746bdbbd70b568e6743554da92",
-				"siblingSweepWeeklyToMonthlyTxHash": "0x81c17398a25fb29909fd3f148f37dfc3c445402a3de31950702f714276a7ed87",
-				"deployMonthlyVaultTxHash": "0xe8755c765501a394bd5048fa890d4845a4a483690bd87a7f73a950ed2be68849",
-				"monthlyToTreasurySweepTxHash": "0x9234c4c9f872f629fe7431426e3b303933786d84a19a264b4740a6ebb0f6218c",
-				"result": "Full deposit -> weekly -> monthly -> treasury hierarchy confirmed on real deployed bytecode. sweepNative(to, siblingIndex) correctly moved funds into undeployed sibling vaults at both hops (isSiblingVault check passes against computeVaultAddress, funds land at a codeless address exactly like any plain ETH transfer). Each intermediate vault was then deployed on first use and swept onward. Confirmed via balance checks at every hop; treasury balance increased by exactly the swept amount each time."
-			},
-			"recoveryTest": {
-				"vault": "0x583c6aef62fef5c1ee96c8c515fcea0da412757e",
-				"asset": "native (address(0))",
-				"depositTxHash": "0x244cc75605d23879b0af5a24484826edfd935ca21948caeceeda76fb3dc60097",
-				"proposeRecoveryTxHash": "0x72ffeacbe569f7e71468fb9b1c86bf931bf1c6e8b85d948f8786b2ae329cde44",
-				"snapshotDestination": "0xc695632d66F225EbA7e86a226A4127699cd32a14",
-				"cancelRecoveryTxHash": "0x2f4b8ca03ee6532006f6731c43933ec20f69dd22ebf85dda1a9af93d2eeeb49a",
-				"result": "proposeRecovery correctly snapshotted policy.backupWallet() and set a 48h timelock. An immediate executeRecovery attempt reverted with RecoveryTimelockNotElapsed on the real deployed contract, not just in the Foundry test suite. A non-owner (operator) cancelRecovery attempt reverted with NotOwner; the actual owner's cancelRecovery succeeded and cleared pendingRecovery. Full post-timelock successful execution is not re-tested live (48h wait is impractical on a live testnet run) -- that path is already covered by the Foundry invariant suite using time-warp cheatcodes; this live test's purpose was only to confirm the deployed bytecode's guards behave identically to the test suite, which they do."
-			},
-			"quantactlIndependentExitTest": {
-				"scope": "cli/quantactl.mjs run against live Sepolia contracts with no FreezeRadar backend/service involved at any point -- this is the plan's single most critical test: the customer's exit path if FreezeRadar disappears entirely.",
-				"scanCommandConfirmed": "quantactl scan correctly reported deployed=true/false per vault and exact native/token balances across indices 0-4, including the undeployed index-3 vault holding 500000000000000 wei.",
-				"bugFound": {
-					"description": "drain-all's deploy-then-withdraw sequence had a race condition: it called deployVault and then immediately called ownerWithdrawNative without waiting for the deploy to confirm. viem's gas estimation for the withdraw ran against the still-pending (codeless) state, producing an under-estimated gas limit; when both transactions landed in the same block, the withdraw executed against the now-real bytecode and reverted out-of-gas.",
-					"discoveredTxHashes": {
-						"deployTxHash": "0x5331378d54a78b390822649a293d3a5fcec5c1bd76d25463734f8edd6a723089",
-						"failedWithdrawTxHash": "0xf37db5b0da3d5a12cf9311953c0829c7c5c402383d0c4e367949094080e77b90",
-						"failedWithdrawStatus": "reverted (status 0), gasUsed 22915 -- both txs in block 11539096, deploy at index 119 / withdraw at index 120"
-					},
-					"impact": "Hit exactly the scenario the tool exists to handle: an undeployed vault holding funds. The funds were not lost (still sat in the vault, recoverable via a separate withdraw call once the vault was confirmed deployed -- done manually via `quantactl withdraw`, tx 0x5d7ffc557b6964e8e5342668cc2b5b13e33a94a8cc51df5e2aac71b252402de8), but drain-all's core promise -- one command safely drains everything including undeployed vaults -- did not hold without this fix.",
-					"fix": "Added a wait for the deploy transaction's confirmed receipt before proceeding to withdraw, on both chains: client.waitForTransactionReceipt() on the EVM path, and a new waitForTronConfirmation() polling helper (poll wallet/getTransactionInfo until a receipt exists) on the TRON path, since TRON has no gas-estimation step but the identical race exists.",
-					"fixVerifiedTxHashes": {
-						"depositTxHash": "0x1a38019139233ba3514bddced12026152dd5fa999794a60d3752f7ac115e22d9",
-						"deployTxHash": "0x7f4020ec3087d2618b4a080c07d600a25ccfcef3bf5f430b10ce4e5528360599",
-						"withdrawTxHash": "0xbf0822c5f61367535c5a980818e8ec824c5d9262459d45fb6a86770d679d3f4a",
-						"withdrawStatus": "success, gasUsed 41003 -- correctly estimated against real deployed bytecode this time"
-					},
-					"tronFixNotIndependentlyRerun": "The TRON-side fix (waitForTronConfirmation) mirrors the same logic verified on EVM but has not yet been separately exercised on live Nile -- deferred along with the rest of the Nile hierarchy test until the faucet's daily TRX limit resets."
+			"testTransactions": {
+				"addressDerivation": {
+					"deploy": "0xc10042ed464f57e331adc2420ddc0d74b5523db021641d83ab2f34a95e0e9730"
+				},
+				"nativeSweep": {
+					"deposit": "0xdd24fe0e63d65baa0797056681d046113ee1b2e8fe5c3e5198a9291e1f27f752",
+					"deployVault": "0xee9f1657d174a7f714b86e7bfd0a513f634b2af171eea58aeb5aa05f3b31634f",
+					"sweepNative": "0x002124a07aae720689f2bc572f5be567e459b223c3c18a4d3e53268e8a6120fb"
+				},
+				"hierarchySweep": {
+					"depositToDepositVault": "0x77ccb832f3f26387f36d606f441686fe3b3e2247236b56f55c8dff3e57bd82cc",
+					"siblingSweepDepositToWeekly": "0xeeb6caa01067a1359e21a3e8c2eeb5888149102c10efbfd2a2851ea95f2f2e9d",
+					"deployWeeklyVault": "0x97717199bce02055b2623a2aa63c0dc8fd6bfd19986955bc1e000bd6b861d603",
+					"weeklyToTreasurySweep": "0x0821c2c44e6bc0c5edd117c136f6c7e2ac567c5f6bdae993683c53592d18c01b",
+					"depositToWeeklyVault": "0x6415cb8fd5b0258565ad1bbd2404896494602f746bdbbd70b568e6743554da92",
+					"siblingSweepWeeklyToMonthly": "0x81c17398a25fb29909fd3f148f37dfc3c445402a3de31950702f714276a7ed87",
+					"deployMonthlyVault": "0xe8755c765501a394bd5048fa890d4845a4a483690bd87a7f73a950ed2be68849",
+					"monthlyToTreasurySweep": "0x9234c4c9f872f629fe7431426e3b303933786d84a19a264b4740a6ebb0f6218c"
+				},
+				"recovery": {
+					"deposit": "0x244cc75605d23879b0af5a24484826edfd935ca21948caeceeda76fb3dc60097",
+					"proposeRecovery": "0x72ffeacbe569f7e71468fb9b1c86bf931bf1c6e8b85d948f8786b2ae329cde44",
+					"cancelRecovery": "0x2f4b8ca03ee6532006f6731c43933ec20f69dd22ebf85dda1a9af93d2eeeb49a"
+				},
+				"quantactlDrainAll": {
+					"deploy": "0x7f4020ec3087d2618b4a080c07d600a25ccfcef3bf5f430b10ce4e5528360599",
+					"failedWithdraw": "0xf37db5b0da3d5a12cf9311953c0829c7c5c402383d0c4e367949094080e77b90",
+					"deposit": "0x1a38019139233ba3514bddced12026152dd5fa999794a60d3752f7ac115e22d9",
+					"withdraw": "0xbf0822c5f61367535c5a980818e8ec824c5d9262459d45fb6a86770d679d3f4a"
+				},
+				"tokenSweep": {
+					"tokenDeploy": "0xbe7fff0233698a150b19a61db95687029099c037332d41c6d9a39cc33a2c48a5",
+					"mint": "0xde692af70a3c3731b7de1e46d12a6b00f2e0b7c46785711b7560788c80cfa44e",
+					"setSupportedToken": "0x8ef0d3433ebbb03c5ed1b7740b8dde9ab0ce04aa6d8617a387d380f9c4272407",
+					"sweep": "0xb87a921e9d6b58de0d5427cbef52837bc6d737f856024491856ee8654cd92f3c"
 				}
-			},
-			"tokenSweepTest": {
-				"testToken": "0x8f01a7a59f7ab8a6a1c987444e9ba19360985559",
-				"testTokenNote": "MockERC20 (test/mocks/MockERC20.sol) deployed standalone as a throwaway 'tUSDT' for this test -- not part of the production contract set, mint() is unrestricted.",
-				"tokenDeployTxHash": "0xbe7fff0233698a150b19a61db95687029099c037332d41c6d9a39cc33a2c48a5",
-				"mintTxHash": "0xde692af70a3c3731b7de1e46d12a6b00f2e0b7c46785711b7560788c80cfa44e",
-				"mintAmountWei": "1000000000000000000000",
-				"setSupportedTokenTxHash": "0x8ef0d3433ebbb03c5ed1b7740b8dde9ab0ce04aa6d8617a387d380f9c4272407",
-				"sweepTxHash": "0xb87a921e9d6b58de0d5427cbef52837bc6d737f856024491856ee8654cd92f3c",
-				"result": "1000 tUSDT minted directly into the already-deployed vault (simulating a token deposit). owner.setSupportedToken() allowlisted the token on the policy; sweep(token, treasury, 0) then moved the full balance to treasury. Confirmed via balanceOf before/after on vault (0 -> unchanged) and treasury (0 -> 1000e18)."
 			}
 		},
 		{
@@ -98,91 +58,47 @@
 			"chainId": null,
 			"kind": "testnet",
 			"status": "superseded",
-			"supersededReason": "Real USDT sent to a vault from this factory is locked permanently: sweep, ownerWithdraw and executeRecovery all revert. Do not assign deposit addresses from it. See AUDIT_SCOPE.md section 12.",
+			"supersededReason": "First version. USDT on TRON returns false on success, so it cannot leave these vaults. Do not use for new addresses.",
 			"create2Prefix": "0x41",
 			"factory": "TGKAtkBczajDSAYgixD3rT9AzC1Quj8356",
 			"factoryHex": "41459750451584b61b4865826f987a9c2b03115905",
 			"deployBlock": 70277946,
 			"deployTxHash": "5acac83eacc607caf171e3c086419d9f8d6409dcda516aef126ce5d18ad56a2b",
+			"deployedAt": "2026-08-21T22:02:39Z",
+			"bytecodeHash": null,
 			"verified": false,
 			"explorerUrl": "https://nile.tronscan.org/#/contract/TGKAtkBczajDSAYgixD3rT9AzC1Quj8356",
-			"bytecodeHash": null,
-			"deployedAt": "2026-08-21T22:02:39Z",
-			"addressDerivationVerified": true,
-			"addressDerivationTest": {
-				"testPolicy": "TLsV52sRDL79HXGGm9yzwKibb6BeruhUzy",
-				"index": 0,
-				"predictedVault": "TUXTmcQsxpj9UvMnVxpk2hyJMELyftBfxm",
-				"predictedVaultHex": "41cb8be71814f5f7c287685498dd9be90bad520168",
-				"deployTxHash": "1ca13793ba7ba29cee2f00f4396cb349775a60d24b3aa958349dd9a1b8c39f90",
-				"result": "computeVaultAddress's offline prediction (0x41 prefix) exactly matched the real deployed vault address; confirmed via TronGrid wallet/getcontract returning the contract with origin_address equal to this factory and trx_hash equal to the deployVault call."
-			},
-			"note": "Deployed via TronWeb (Foundry cannot broadcast to the TVM). Deterministic-address derivation (0x41 prefix) cross-checked and confirmed -- see addressDerivationTest. Tronscan source verification (equivalent to Etherscan verify) still pending -- the Tronscan verification UI wasn't reachable from this environment; needs manual submission via nile.tronscan.org's contract verification page.",
-			"nativeSweepTest": {
-				"testPolicy": "TCcuM8kXvcpEK4a2obA5ryJchwGqChLyM6",
-				"testVault": "TVpA5LcxCeGXt1TE1yQPgTTxTe43grEMwN",
-				"testVaultHex": "41d9ac54500927e6ed69ce9e7046ef6b32c5ba0d9c",
-				"treasury": "TDQemqrzCeqE73FZfySsTTXPUzPUL1uBbz",
-				"depositAmountSun": 50000000,
-				"deployVaultTxHash": "3d12b4adc54fa5def40a1936061bc7dd3b15d4fb8d1d80bd5ab19cdc30387682",
-				"deployVaultEnergyUsed": 1636944,
-				"sweepNativeTxHash": "312aebea8d9a05527cedd834b57ed7cddc0026046b85553442b70f829852e140",
-				"result": "50 TRX sent to the deposit vault before it was deployed; deployVault succeeded once feeLimit was raised enough to cover the ~1.64M energy the CREATE2 deploy actually needs (an earlier attempt with feeLimit=1000 TRX capped energy at 1,000,000 and failed OUT_OF_ENERGY, burning the fee with no deploy -- a resourcing mistake, not a contract bug). sweepNative then moved the full 50 TRX to treasury. Confirmed via before/after balance checks on both vault and treasury via the raw TronGrid accounts endpoint."
-			},
-			"tokenSweepTest": {
-				"testToken": "TJVmWDAg9f4zwLrhEe8KwrwpTkNTF9CzaL",
-				"testTokenHex": "415d889defbd8d5e40e63a3ee6b30329f4ebe085c1",
-				"testTokenNote": "Same MockERC20 source as the Sepolia test, deployed standalone on Nile as a throwaway 'tUSDT' -- not part of the production contract set. A first deploy attempt from the low-balance deployer account (0x01fc44e2...) failed OUT_OF_ENERGY and burned ~37.9 TRX with no contract created; redeployed from the operator account, which had a sufficient TRX balance left over from the native-sweep test.",
-				"mintTxHash": "391afc0daad386d8e3e73e866f4864d75d2a441c1fb381f45f1945fb8d76b68e",
-				"mintAmountSun": "1000000000000000000000",
-				"setSupportedTokenTxHash": "d8fa876bd290989afb1ab95f006ba4f74978974c95a816a1aeca8c1abe30f6a0",
-				"sweepTxHash": "96c392dd770b404567b71271fceda092c4edcd4a173b5bb91062d97365d3f780",
-				"result": "1000 tUSDT minted directly into the already-deployed vault (simulating a token deposit). owner.setSupportedToken() allowlisted the token on the policy; sweep(token, treasury, 0) then moved the full balance to treasury. Confirmed via triggerconstantcontract balanceOf reads before/after on vault (0) and treasury (1000e18)."
-			},
-			"hierarchySweepTest": {
-				"weeklyVault": "TQLvKw2qLZt3TEvjrgiVmJc1ARWgZvVSyV",
-				"weeklyVaultIndex": 1,
-				"monthlyVault": "TPN1nxfntNtMEiDwac4TL1PpWUW13XarCd",
-				"monthlyVaultIndex": 2,
-				"siblingSweepDepositToWeeklyTxHash": "977ecd73630e8827b2eabebc93647c617cbd066d112937f0fa831461a8803745",
-				"deployWeeklyVaultTxHash": "0b876854202dd73d0ff45221ae2454353a04a6ba9ecfc759ec2fa3b4d8dc677a",
-				"weeklyToTreasurySweepTxHash": "dc8558f9eaf4559f936c378725f7e52bf8f83517f4d420bea18a7a14c7f5ec7c",
-				"siblingSweepWeeklyToMonthlyTxHash": "090f14496ecadd8bca1bb01aadc27cf5f1f08ed360b8a8d6c5f2a799ab6d4a69",
-				"deployMonthlyVaultTxHash": "e998d84895fc31ba07010efb68df5dbf14ca74976094c5093cb65403524d4296",
-				"monthlyToTreasurySweepTxHash": "749b26ddc0e2311bda8a4b1880c7de2a54b4f61a1b0925b2ca9db2df2524c3f3",
-				"result": "Full deposit -> weekly -> monthly -> treasury hierarchy confirmed on Nile, mirroring the Sepolia result: sweepNative(to, siblingIndex) correctly moved TRX into undeployed sibling vaults at both hops, each was then deployed on first use and swept onward. Treasury balance increased by exactly the swept amount at each step (5 -> 35 -> 55 TRX)."
-			},
-			"recoveryTest": {
-				"vault": "TVpA5LcxCeGXt1TE1yQPgTTxTe43grEMwN",
-				"asset": "native (address(0))",
-				"proposeRecoveryTxHash": "e83447806a06f5be0fd355a8f01a0868517354e017e092f93ca61d6127d7fbdc",
-				"snapshotDestination": "TU5DkfGzUpQZv31Y8MxWy4ot8TQQAG54XF",
-				"prematureExecuteRecoveryTxHash": "a49549e43f43fe8185e27eb217c8ef61469212ebe74dcb376f365be8ceb359c1",
-				"prematureExecuteRecoveryResult": "REVERT (RecoveryTimelockNotElapsed) -- confirmed via wallet/gettransactioninfobyid, not just tronweb's local .send() promise resolving (tronweb's default .send() does not wait for or surface on-chain revert, so a naive try/catch around it falsely read as success at first; this is worth flagging as a footgun for anyone else scripting against tronweb)",
-				"nonOwnerCancelRecoveryTxHash": "51eb267b36523bf34c83cdb0b74528597c8e7299f6c6947460cec39d10f72da6",
-				"nonOwnerCancelRecoveryResult": "REVERT (NotOwner), confirmed the same way",
-				"ownerCancelRecoveryTxHash": "f17fb1efc2db3dcd58c92ecca1af44d3bfe2b19b2f916f0cc721072dd89cf468",
-				"result": "Guardian recovery guards confirmed identical to Sepolia on the real Nile-deployed contract: timelock rejection and owner-only cancellation both hold. Full post-timelock execution not re-tested live for the same reason as Sepolia (48h wait) -- covered by the Foundry invariant suite."
-			},
-			"quantactlTronBugs": {
-				"scope": "Independently exercising cli/quantactl.mjs's TRON path for the first time (it had only been used on EVM so far) surfaced three real bugs, all now fixed and re-verified live on Nile. None were contract bugs -- all were in the CLI's TRON integration.",
-				"bug1_missingReadContext": {
-					"description": "tronClient() never set an address on the TronWeb instance when no private key was given. derive and scan are documented as needing no key at all, but TronGrid's triggerconstantcontract requires SOME owner_address even for pure view calls -- so both commands failed outright with 'owner_address isn't set' before any real testing.",
-					"fix": "tronClient() now calls tronWeb.setAddress() with the well-known TRON zero address when no private key is supplied, giving read-only calls a context without implying any real signer."
+			"testTransactions": {
+				"addressDerivation": {
+					"deploy": "1ca13793ba7ba29cee2f00f4396cb349775a60d24b3aa958349dd9a1b8c39f90"
 				},
-				"bug2_addressUnwrap": {
-					"description": "computeVaultAddress(...).call() returns tronweb's hybrid array/named-property object (e.g. ['0x41...', vault: '0x41...']), not a plain string. tronDerive, tronScan, and tronDrainAll all passed this whole object straight to address.fromHex(), which does not throw on the wrong type -- it silently returns the object unchanged. In tronDerive this would have printed garbage instead of an address; in tronScan/tronDrainAll it surfaced as a hard 'Invalid address provided' failure inside trx.getBalance().",
-					"fix": "Added an unwrapAddress() helper (returns result[0] when the result is array-like) and applied it at all three call sites before ever treating the value as an address string."
+				"nativeSweep": {
+					"deployVault": "3d12b4adc54fa5def40a1936061bc7dd3b15d4fb8d1d80bd5ab19cdc30387682",
+					"sweepNative": "312aebea8d9a05527cedd834b57ed7cddc0026046b85553442b70f829852e140"
 				},
-				"bug3_missingFeeLimit": {
-					"description": "None of the six TRON .send() calls (tronDeploy, tronWithdraw x2, tronDrainAll's deploy + withdraw x2) specified a feeLimit, so tronweb fell back to its low default. A real vault deploy needs ~1.64M energy (~164 TRX); withdraw needs much less but still more than the default covers. Both deploy and withdraw failed OUT_OF_ENERGY in live testing, burning real TRX fee with no effect -- funds were never at risk (still sat recoverably in the vault) but drain-all did not complete without operator intervention.",
-					"fix": "Added a single shared TRON_FEE_LIMIT = 300 TRX constant, generous enough to cover the heaviest call (deploy) with margin, applied to all six .send() sites. feeLimit only bounds the worst case; actual energy consumed is what's charged."
+				"tokenSweep": {
+					"mint": "391afc0daad386d8e3e73e866f4864d75d2a441c1fb381f45f1945fb8d76b68e",
+					"setSupportedToken": "d8fa876bd290989afb1ab95f006ba4f74978974c95a816a1aeca8c1abe30f6a0",
+					"sweep": "96c392dd770b404567b71271fceda092c4edcd4a173b5bb91062d97365d3f780"
 				},
-				"verification": "After all three fixes: quantactl derive and scan both ran correctly on Nile with zero private keys, using only --rpc/--factory/--policy (scan correctly reported index 0 deployed with 10 TRX, index 3 undeployed with 15 TRX). quantactl drain-all --chain tron then correctly withdrew both -- including deploying the undeployed index-3 vault first -- with every transaction confirmed SUCCESS via wallet/gettransactioninfobyid, and the backup destination receiving the full 25 TRX (10 + 15) across both vaults.",
-				"verificationTxHashes": {
-					"index0WithdrawTxHash": "d056a3b9784d486bbd1918a81607e8ecae2a9c0c05ffbc9783256d36457ef381",
-					"index3DeployTxHash": "ddecdbcbfb13c0e8d0f6bc0c5652f87e525cb080e1585f2cf05cd61f6d65cdc9",
-					"index3WithdrawTxHash": "1f4341ae3c1ea72acec42c5b49ff3c138e40c112c5a564ff67161358ef04c8ad"
+				"hierarchySweep": {
+					"siblingSweepDepositToWeekly": "977ecd73630e8827b2eabebc93647c617cbd066d112937f0fa831461a8803745",
+					"deployWeeklyVault": "0b876854202dd73d0ff45221ae2454353a04a6ba9ecfc759ec2fa3b4d8dc677a",
+					"weeklyToTreasurySweep": "dc8558f9eaf4559f936c378725f7e52bf8f83517f4d420bea18a7a14c7f5ec7c",
+					"siblingSweepWeeklyToMonthly": "090f14496ecadd8bca1bb01aadc27cf5f1f08ed360b8a8d6c5f2a799ab6d4a69",
+					"deployMonthlyVault": "e998d84895fc31ba07010efb68df5dbf14ca74976094c5093cb65403524d4296",
+					"monthlyToTreasurySweep": "749b26ddc0e2311bda8a4b1880c7de2a54b4f61a1b0925b2ca9db2df2524c3f3"
+				},
+				"recovery": {
+					"proposeRecovery": "e83447806a06f5be0fd355a8f01a0868517354e017e092f93ca61d6127d7fbdc",
+					"prematureExecuteRecovery": "a49549e43f43fe8185e27eb217c8ef61469212ebe74dcb376f365be8ceb359c1",
+					"nonOwnerCancelRecovery": "51eb267b36523bf34c83cdb0b74528597c8e7299f6c6947460cec39d10f72da6",
+					"ownerCancelRecovery": "f17fb1efc2db3dcd58c92ecca1af44d3bfe2b19b2f916f0cc721072dd89cf468"
+				},
+				"quantactlDrainAll": {
+					"index0Withdraw": "d056a3b9784d486bbd1918a81607e8ecae2a9c0c05ffbc9783256d36457ef381",
+					"index3Deploy": "ddecdbcbfb13c0e8d0f6bc0c5652f87e525cb080e1585f2cf05cd61f6d65cdc9",
+					"index3Withdraw": "1f4341ae3c1ea72acec42c5b49ff3c138e40c112c5a564ff67161358ef04c8ad"
 				}
 			}
 		},
@@ -191,27 +107,23 @@
 			"chainId": 11155111,
 			"kind": "testnet",
 			"status": "superseded",
-			"supersededReason": "Older contract version without clones, withdrawFromVaults and ownerExecute. Vaults from it work and can be emptied; do not assign new deposit addresses from it. See AUDIT_SCOPE.md section 12.",
+			"supersededReason": "Second version, before vault clones, withdrawFromVaults and ownerExecute. Withdrawals work. Do not use for new addresses.",
 			"create2Prefix": "0xff",
 			"factory": "0x219a7ED9b8aE5FE1d54b34FCBa57ac98a9449cfb",
 			"deployBlock": 12386851,
 			"deployTxHash": "0x376f44cca6375724619cabbab88f72e8adf1292eb4a36c1842a1af410a727800",
+			"deployedAt": "2026-12-22T02:26:00Z",
+			"bytecodeHash": "0xd36dedeb372d3931bb2fa96e3f3f421234186bccd1268d9233d0de2230abbce5",
 			"verified": false,
 			"explorerUrl": "https://sepolia.etherscan.io/address/0x219a7ED9b8aE5FE1d54b34FCBa57ac98a9449cfb",
-			"bytecodeHash": "0xd36dedeb372d3931bb2fa96e3f3f421234186bccd1268d9233d0de2230abbce5",
-			"deployedAt": "2026-12-22T02:26:00Z",
-			"addressDerivationVerified": true,
-			"note": "Contract version that compares balances instead of trusting transfer()'s return value. Built on 2026-12-22 from source that was never published; not verified on Etherscan.",
-			"backendEndToEndTest": {
-				"testUsdt": "0x343d041aed9892b7089af6bd76fbea4145fde375 (Tether's mainnet runtime code, owned by the test deployer)",
-				"testPolicy": "0xce81d9c06a0fb272cd26df5f08d0955c3306db7e",
-				"testVault": "0x2BA1D89d25D7c8eE4db260AD73fF9b60c5505020",
-				"depositUsdtTxHash": "0x6daed5ce6a46425e699f7c5f306742c46dcad358e8930dc77b1b65aa80876016",
-				"depositEthTxHash": "0x5766e906acc18729c587cf7d4219b0b416ee58492c720b47b9235f8f5a0e523a",
-				"deployVaultTxHash": "0xc2a4ada3e7c1a8d9c016c7cf32f62327118acbc2eceb9efdc2641b570f908e85",
-				"sweepTxHash": "0xa75421e314752b9af7ff0f676d5ef35823bd29409faf86af255cfe214fd32c1c",
-				"sweepNativeTxHash": "0xb8254d1d18745ca37105a94625276c01e43a469bd586081e8c49dba107d5d7ef",
-				"result": "The real FreezeRadar backend reserved the address, credited 250 test USDT and 0.02 ETH, deployed the vault and swept both to the treasury in full. Simulated sweeps to an attacker, by a stranger and by the operator, reverted. deployVault used 12,865,451 gas here against about 1.8 million on a local chain: Sepolia already charges far more for new contract code than mainnet does today."
+			"testTransactions": {
+				"collection": {
+					"depositUsdt": "0x6daed5ce6a46425e699f7c5f306742c46dcad358e8930dc77b1b65aa80876016",
+					"depositEth": "0x5766e906acc18729c587cf7d4219b0b416ee58492c720b47b9235f8f5a0e523a",
+					"deployVault": "0xc2a4ada3e7c1a8d9c016c7cf32f62327118acbc2eceb9efdc2641b570f908e85",
+					"sweep": "0xa75421e314752b9af7ff0f676d5ef35823bd29409faf86af255cfe214fd32c1c",
+					"sweepNative": "0xb8254d1d18745ca37105a94625276c01e43a469bd586081e8c49dba107d5d7ef"
+				}
 			}
 		},
 		{
@@ -223,20 +135,17 @@
 			"factory": "0x27d0a2bb4Cf3aab2D0102f14844A9d89F1b9C28c",
 			"deployBlock": 12388721,
 			"deployTxHash": "0x9e23a0d848a4978d5685e3b0acb07635cfd9cbae12bf06095cfde4804f6a010f",
+			"deployedAt": "2026-12-22T09:06:00Z",
+			"bytecodeHash": "0xa99b527d74412697c6d3b009a32f700162d34030991ff89a3d7a9c8250102cc1",
 			"verified": false,
 			"explorerUrl": "https://sepolia.etherscan.io/address/0x27d0a2bb4Cf3aab2D0102f14844A9d89F1b9C28c",
-			"bytecodeHash": "0xa99b527d74412697c6d3b009a32f700162d34030991ff89a3d7a9c8250102cc1",
-			"deployedAt": "2026-12-22T09:06:00Z",
-			"note": "Current contract version: vaults are clones, the factory creates policies. Built on 2026-12-22 from the source that was published on 2026-12-24 under the name Quanta; not verified on Etherscan yet.",
-			"ownerExitTest": {
-				"testPolicy": "0x5516b1a7e9EcfBA8cCBd9bfdBA8976CDc20371df",
-				"testVault": "0xfF07E324878Ed791Fa7c09444489c017A03beB6F",
-				"testToken": "0x8f01a7a59f7ab8a6a1c987444e9ba19360985559",
-				"operatorSweepTxHash": "0x2aaceacf85036599c3aff5e51e9c006539a0e8b03dbf1f10133125dfa7860be3",
-				"refundToSenderTxHash": "0x1b68b6b41feefebd6c7b97b5f13c38c0d426f53ac3379e4fc9312e69b2815127",
-				"ownerNativeExitTxHash": "0x3ea1ef1d126f83d658e2b22696440f634a5bfba406edaf1944825a6b093f021e",
-				"secondVaultDeployTxHash": "0x13ec1ef89ee26d9c6368788a8ee9eb21f9d090e9b4d15403c4ff41708a228880",
-				"result": "The operator collected into the treasury; the owner sent a payment back to its sender from the policy in one transaction and took the native coin out. Deploying a further vault used 397,306 gas against 12,865,451 for the previous version."
+			"testTransactions": {
+				"ownerExit": {
+					"operatorSweep": "0x2aaceacf85036599c3aff5e51e9c006539a0e8b03dbf1f10133125dfa7860be3",
+					"refundToSender": "0x1b68b6b41feefebd6c7b97b5f13c38c0d426f53ac3379e4fc9312e69b2815127",
+					"ownerNativeExit": "0x3ea1ef1d126f83d658e2b22696440f634a5bfba406edaf1944825a6b093f021e",
+					"secondVaultDeploy": "0x13ec1ef89ee26d9c6368788a8ee9eb21f9d090e9b4d15403c4ff41708a228880"
+				}
 			}
 		},
 		{
@@ -246,7 +155,7 @@
 			"status": "not_deployed",
 			"create2Prefix": "0xff",
 			"factory": null,
-			"note": "Blocked on: external audit, staged canary rollout per the plan's Phase 8. Do not deploy here from this script without both."
+			"note": "Not before an external audit."
 		},
 		{
 			"network": "tron",
@@ -255,7 +164,7 @@
 			"status": "not_deployed",
 			"create2Prefix": "0x41",
 			"factory": null,
-			"note": "Blocked on: external audit, staged canary rollout, and independent confirmation that TRON's own solc build produces bytecode-equivalent (or behaviorally equivalent) output to what forge compiled this contract with."
+			"note": "Not before an external audit."
 		}
 	]
 }

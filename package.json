@@ -3,7 +3,7 @@
 	"version": "1.0.0",
 	"private": true,
 	"type": "module",
-	"description": "Repo-level tooling (TRON deploy scripts) for the Quanta custody contracts. The independent recovery CLI lives in cli/ as its own self-contained package -- see RECOVERY.md.",
+	"description": "TRON deployment script for the Quanta contracts",
 	"scripts": {
 		"deploy:tron": "node script/tron/deploy-factory.mjs"
 	},

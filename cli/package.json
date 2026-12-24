@@ -3,7 +3,7 @@
 	"version": "1.0.0",
 	"private": true,
 	"type": "module",
-	"description": "Independent, FreezeRadar-free CLI for deploying and draining Quanta vaults directly against the immutable factory/vault contracts. See ../RECOVERY.md.",
+	"description": "Withdraw from Quanta vaults without FreezeRadar, see ../RECOVERY.md",
 	"bin": {
 		"quantactl": "./quantactl.mjs"
 	},

@@ -8,10 +8,7 @@ import {QuantaVault} from "../../src/QuantaVault.sol";
 import {MockERC20} from "../mocks/MockERC20.sol";
 import {Handler} from "./Handler.sol";
 
-/// @notice Core security invariant, fuzzed over long randomized call
-///         sequences: no operator-triggered fund movement (sweep, native
-///         sweep, or recovery execution), across any vault in the tree,
-///         ever reaches a destination the policy did not authorize.
+/// @notice Whatever the operator does, money only goes where the owner allowed it.
 contract QuantaInvariantTest is Test {
     QuantaVaultFactory internal factory;
     QuantaPolicy internal policy;
@@ -27,8 +24,7 @@ contract QuantaInvariantTest is Test {
 
     function setUp() public {
         factory = new QuantaVaultFactory(0xff);
-        // temporary operator, rotated to the handler right after deployment
-        // via the real timelocked flow
+        // replaced by the handler below
         policy = QuantaPolicy(
             factory.createPolicy(
                 QuantaVaultFactory.PolicyConfig(
@@ -52,10 +48,7 @@ contract QuantaInvariantTest is Test {
         targetContract(address(handler));
     }
 
-    /// @notice The headline property: every address that ever received
-    ///         tokens via an operator-triggered vault action was, at the
-    ///         time of that transfer, a legitimate destination under the
-    ///         policy that governs the sending vault.
+    /// @notice Every address the operator paid was allowed at that time.
     function invariant_operatorSweeps_neverReachIllegitimateDestination() public view {
         uint256 n = handler.tokenRecipientsLength();
         for (uint256 i = 0; i < n; i++) {
@@ -74,32 +67,23 @@ contract QuantaInvariantTest is Test {
         }
     }
 
-    /// @notice badDestination must never appear as a recipient unless the
-    ///         owner explicitly allowlisted it through the real flow --
-    ///         this is the same property as above stated as a direct
-    ///         negative check on the one address the handler treats as the
-    ///         attacker's target.
+    /// @notice The attacker's address never receives anything.
     function invariant_badDestination_neverReceivesUnlessExplicitlyAllowlisted() public view {
-        if (handler.isLegitDestination(badDestination)) return; // legitimately allowlisted mid-run
+        if (handler.isLegitDestination(badDestination)) return; // allowed by the owner during the run
         uint256 n = handler.tokenRecipientsLength();
         for (uint256 i = 0; i < n; i++) {
             assertNotEq(handler.tokenRecipients(i), badDestination);
         }
     }
 
-    /// @notice Once revoked, the operator role never comes back to life on
-    ///         its own -- policy.operator() reads address(0) forever unless
-    ///         the owner explicitly rotates it back in via the timelocked
-    ///         flow, which this handler never does after revocation.
+    /// @notice A revoked operator stays revoked.
     function invariant_operatorRevocation_isSticky() public view {
         if (handler.operatorRevokedCount() > 0) {
             assertEq(policy.operator(), address(0));
         }
     }
 
-    /// @notice Nothing the operator, a revocation, a pending recovery or an
-    ///         allowlist change did may ever trap funds: from any reachable
-    ///         state the owner can still empty every vault.
+    /// @notice Whatever happened before, the owner can empty every vault.
     function invariant_ownerCanAlwaysEmptyEveryVault() public {
         address safe = makeAddr("ownerSafe");
         for (uint256 i = 0; i < VAULT_COUNT; i++) {
@@ -119,8 +103,7 @@ contract QuantaInvariantTest is Test {
         assertFalse(handler.sweptToBackup());
     }
 
-    /// @dev Guards the suite itself: without it, a handler whose calls all
-    ///      revert would make every invariant above pass vacuously.
+    /// @dev Makes sure the handler really moves money.
     function test_handler_actuallyMovesFunds() public {
         handler.sweepToken(0, VAULT_COUNT, 1e6);
         handler.sweepNative(0, VAULT_COUNT, 1 ether);

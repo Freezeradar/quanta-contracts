@@ -9,28 +9,22 @@ import {VaultClone} from "./libraries/VaultClone.sol";
 import {IQuantaVaultFactory} from "./interfaces/IQuantaVaultFactory.sol";
 
 /// @title QuantaVaultFactory
-/// @notice One instance per chain, immutable. Creates each customer's
-///         {QuantaPolicy} and, on demand, the {QuantaVault}s under it.
+/// @notice One per chain. Creates the {QuantaPolicy} of each customer and the
+///         {QuantaVault}s under it.
 ///
-///         A vault address is usable the moment it is computed; the contract
-///         only has to exist once something leaves it. `deployVault` is
-///         permissionless, because a customer with no FreezeRadar left must be
-///         able to deploy their own vaults ({RECOVERY.md}).
-/// @dev Policies and vaults are minimal proxies onto two implementations that
-///      this factory deploys itself in its constructor. The proxies have no
-///      upgrade path: the implementation address is part of their code. A full
-///      contract per vault would be easier to audit but costs about 165 TRX
-///      each on TRON, so anyone could make FreezeRadar pay that by sending a
-///      few cents to a new address.
+///         A vault address can receive money before the contract exists. Anyone
+///         may deploy it later, so customers never need FreezeRadar for that
+///         (see RECOVERY.md).
+/// @dev Policies and vaults are minimal proxies to two implementations that this
+///      factory deploys in its constructor. The implementation address is part
+///      of the proxy's code, so there is no way to upgrade. A full contract per
+///      vault would cost about 165 TRX each on TRON.
 ///
-///      Only policies created here count. {computeVaultAddress} reverts for any
-///      other address, so nobody can be handed a vault of this factory that
-///      obeys somebody else's rules, and checking one storage slot
-///      ({isPolicy}) proves that a policy runs the audited code.
+///      Vaults exist only for policies created here ({isPolicy}), so a vault of
+///      this factory can never follow somebody else's rules.
 ///
-///      CREATE2 ADDRESS PREFIX: the EVM computes CREATE2 addresses with 0xff,
-///      the TRON VM with 0x41. The VM decides, not this contract, so
-///      `CREATE2_PREFIX` must be 0xff on every EVM chain and 0x41 on TRON.
+///      CREATE2 addresses start from 0xff on EVM chains and from 0x41 on TRON.
+///      `CREATE2_PREFIX` has to match the chain.
 contract QuantaVaultFactory is IQuantaVaultFactory {
     bytes1 public immutable CREATE2_PREFIX;
     address public immutable policyImplementation;
@@ -65,9 +59,9 @@ contract QuantaVaultFactory is IQuantaVaultFactory {
     // Policies
     // ---------------------------------------------------------------------
 
-    /// @notice Creates a policy, or returns it if it exists already. Anyone may
-    ///         pay for it: the address depends on every setting, so creating it
-    ///         for someone else cannot change what they get.
+    /// @notice Creates a policy, or returns it if it already exists. Anyone may
+    ///         call this. The address depends on every setting, so nobody can
+    ///         create a different policy at the same address.
     function createPolicy(PolicyConfig calldata config) external returns (address policy) {
         policy = computePolicyAddress(config);
         if (isPolicy[policy]) return policy;
@@ -81,7 +75,7 @@ contract QuantaVaultFactory is IQuantaVaultFactory {
     }
 
     function computePolicyAddress(PolicyConfig calldata config) public view returns (address) {
-        // The init code of OpenZeppelin's Clones.cloneDeterministic.
+        // Init code used by OpenZeppelin's Clones.cloneDeterministic.
         bytes memory code = abi.encodePacked(
             hex"3d602d80600a3d3981f3363d3d373d3d3d363d73", policyImplementation, hex"5af43d82803e903d91602b57fd5bf3"
         );
@@ -112,8 +106,6 @@ contract QuantaVaultFactory is IQuantaVaultFactory {
             _vaultSalt(policy, index), keccak256(VaultClone.initCode(vaultImplementation, policy, index))
         );
     }
-
-    // ---------------------------------------------------------------------
 
     function _policySalt(PolicyConfig calldata config) private pure returns (bytes32) {
         return keccak256(abi.encode(config));

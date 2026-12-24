@@ -1,20 +1,12 @@
 #!/usr/bin/env node
-// Deploys QuantaVaultFactory to TRON (Nile testnet, later mainnet).
+// Deploys the factory to TRON. Foundry cannot send TRON transactions, so this
+// uses TronWeb with the output of `forge build`.
 //
-// Foundry cannot broadcast to the TVM, so TRON deployment goes through
-// TronWeb directly against the SAME compiled artifact `forge build`
-// produces -- run `forge build` first. TVM is largely EVM-opcode
-// compatible for a contract this simple (no exotic EVM opcodes, standard
-// CREATE2/DELEGATECALL usage), but this has NOT been independently verified
-// against TRON's own solc build. Treat the resulting deployment as a
-// candidate to verify thoroughly on Nile -- confirm computeVaultAddress
-// predictions match real deployed addresses (see the Phase 1 completion
-// test) -- before ever pointing this at TRON mainnet.
+// The code is compiled with the normal Solidity compiler and not with TRON's
+// own build of it. Test on Nile before using it on mainnet.
 //
-// Usage:
 //   TRON_PRIVATE_KEY=... TRON_RPC=https://nile.trongrid.io \
 //     node script/tron/deploy-factory.mjs
-
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -33,8 +25,7 @@ if (!privateKey) {
 
 const tronWeb = new TronWeb({ fullHost: rpc, privateKey });
 
-// CREATE2_PREFIX = 0x41 for TRON -- see the prefix note in
-// QuantaVaultFactory.sol. This is NOT the same value used on EVM chains.
+// 0x41 on TRON, 0xff on EVM chains.
 const CREATE2_PREFIX_TRON = "0x41";
 
 async function main() {

@@ -8,14 +8,10 @@ interface IQuantaPolicy {
     function backupWallet() external view returns (address);
     function swapEnabled() external view returns (bool);
 
-    /// @notice True for the treasury, or any address the
-    ///         owner has explicitly allowlisted through the timelocked
-    ///         propose/commit flow. Does NOT cover sibling vaults — see
-    ///         {isSiblingVault}, which is checked separately by the vault.
+    /// @notice True for the treasury and for addresses the owner has allowed.
     function isAllowedDestination(address to) external view returns (bool);
 
-    /// @notice True if `to` is the deterministic address of a vault under
-    ///         this exact policy at `index`.
+    /// @notice True if `to` is the vault with this `index` under this policy.
     function isSiblingVault(address to, uint256 index) external view returns (bool);
 
     function supportedToken(address token) external view returns (bool);

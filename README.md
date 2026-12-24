@@ -1,79 +1,63 @@
 # Quanta contracts
 
-Open-source, immutable custody contracts behind FreezeRadar's Quanta
-managed deposit vault service. Published here so anyone — a customer, an
-auditor, or an unrelated third party — can independently verify exactly what
-FreezeRadar can and cannot do with funds these contracts hold.
+Smart contracts behind Quanta, the deposit vault service of FreezeRadar Tools.
+Every payment gets its own address, money is collected into the customer's
+treasury wallet, and the customer keeps the only key that can withdraw freely.
 
-**The core guarantee, in one sentence:** a compromise of FreezeRadar's
-infrastructure alone can never move your funds to a destination you did not
-authorize. See [`RECOVERY.md`](./RECOVERY.md) for how to get your funds out
-without any involvement from FreezeRadar at all, and the security section
-below for exactly which rules are enforced on-chain versus off-chain.
+FreezeRadar runs the collection with an operator key. That key can only send
+money to addresses the customer has allowed. If our servers were hacked or shut
+down, the money would still belong to the customer. [RECOVERY.md](./RECOVERY.md)
+explains how to withdraw without us.
 
-The product was called Zero Risk until 2026-12-24. The first version, verified on
-the test network explorers before that, is listed there as `ZeroRiskVault`,
-`ZeroRiskPolicy` and `ZeroRiskVaultFactory`.
+> The contracts have not been audited yet and are only deployed on test networks.
 
 ## Contracts
 
-| Contract | Purpose |
+| Contract | What it does |
 |---|---|
-| [`QuantaPolicy`](./src/QuantaPolicy.sol) | Per-tenant custody rules: owner, treasury, backup wallet, operator, destination allowlist, supported tokens. Every authorization decision a vault makes defers to its policy. |
-| [`QuantaVault`](./src/QuantaVault.sol) | One instance per deposit/weekly/monthly address, deployed lazily via CREATE2. Holds funds; sweeps, owner withdrawals, guardian recovery, and CoW swap authorization all live here. |
-| [`QuantaVaultFactory`](./src/QuantaVaultFactory.sol) | One per chain. Computes deterministic vault addresses and deploys them permissionlessly — required so the independent recovery path works even with FreezeRadar completely offline. |
+| [`QuantaPolicy`](./src/QuantaPolicy.sol) | The rules of one customer: owner, operator, treasury, backup wallet, allowed destinations and tokens |
+| [`QuantaVault`](./src/QuantaVault.sol) | Holds the money of one deposit, weekly or monthly address |
+| [`QuantaVaultFactory`](./src/QuantaVaultFactory.sol) | Creates policies and vaults and computes their addresses, one per chain |
 
-All three are **immutable and non-upgradeable**. There is no admin key that
-can change their logic after deployment — see
-[`QuantaVault.sol`](./src/QuantaVault.sol)'s Upgradeability note.
+The contracts cannot be upgraded and have no admin key.
 
-## Security model
+## Who can do what
 
-- **On-chain, enforced even against a fully compromised operator key:**
-  operator identity, the destination allowlist (24h timelock to add, instant
-  to remove), guardian recovery targeting only the pre-set backup wallet,
-  the supported-token allowlist, and CoW swap constraints.
-- **Off-chain, owner-configurable, violating it costs money but not funds:**
-  consolidation scheduling, per-vault balance caps, swap preferences.
-- **`owner` is the one deliberately unrestricted authority** —
-  `ownerWithdraw`/`ownerWithdrawNative` can send anywhere, no timelock. This
-  is your key, not FreezeRadar's. Enterprise tenants should make `owner` a
-  Safe multisig rather than a single EOA — see `QuantaVault.sol`'s owner
-  withdrawal NatSpec for why.
+| | |
+|---|---|
+| **Owner** (customer) | Withdraws anything to any address, at any time. Changes the rules. |
+| **Operator** (FreezeRadar) | Collects into the treasury, an allowed address or another vault of the same customer. Cannot withdraw. |
+| **Backup wallet** (customer) | Can start a recovery if the owner key is lost. It takes 48 hours and the owner can cancel it. |
+| **Anyone** | Can deploy a vault or policy and execute a finished recovery. This gives them no rights. |
 
-Full threat model, phased rollout plan, and rationale for every design
-decision live in FreezeRadar's internal Quanta implementation plan; this
-repository is the audited, publicly-verifiable subset of that plan that
-actually touches funds.
+New destinations and a new operator take 24 hours to become active. Removing
+them works at once. Companies should use a Safe multisig as owner, because
+whoever has the owner key has the money.
+
+How often money is collected, and how much may stay in a vault, is decided by the
+service and not by the contracts.
 
 ## Development
 
-This project uses [Foundry](https://book.getfoundry.sh/).
+You need [Foundry](https://book.getfoundry.sh/).
 
 ```bash
-forge install   # if lib/ isn't already populated
+forge install
 forge build
-forge test -vv  # includes the invariant/fuzz suite under test/invariant/
+forge test
 ```
 
-The invariant suite (`test/invariant/`) is the load-bearing test: it fuzzes
-long randomized sequences of operator/owner actions across a tree of vaults
-and asserts that no operator-triggered transfer ever reaches a destination
-outside the policy's allowlist. If you're reviewing this repo for the first
-time, start there.
+A good place to start reading is `test/QuantaAttacks.t.sol`, with one attack per
+test, and `test/invariant/`, which makes random calls and checks that money never
+reaches an address the owner did not allow.
 
-## Deployment status
+Deployment: [`script/DeployFactory.s.sol`](./script/DeployFactory.s.sol) for EVM
+chains, [`script/tron/deploy-factory.mjs`](./script/tron/deploy-factory.mjs) for
+TRON. Addresses are in
+[`deployments/manifest.json`](./deployments/manifest.json).
 
-See [`deployments/manifest.json`](./deployments/manifest.json) for the
-canonical list of deployed addresses per network, verification status, and
-what's still blocking each one (audit, canary rollout, etc. — nothing here
-goes to mainnet without both). EVM deployment goes through
-[`script/DeployFactory.s.sol`](./script/DeployFactory.s.sol); TRON deployment
-goes through [`script/tron/deploy-factory.mjs`](./script/tron/deploy-factory.mjs)
-since Foundry cannot broadcast to the TVM.
+## Former name
 
-## Independent recovery
-
-[`RECOVERY.md`](./RECOVERY.md) and the [`cli/`](./cli) tool let you recover
-funds directly from these contracts without any FreezeRadar service being
-available. Read it now, not only when you need it.
+Until December 2026 the product was called Zero Risk. The first version is
+listed on the test network explorers as `ZeroRiskVault`, `ZeroRiskPolicy` and
+`ZeroRiskVaultFactory`.

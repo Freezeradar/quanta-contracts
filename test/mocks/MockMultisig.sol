@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.24;
 
+/// @notice Contract wallet, in place of a Safe.
 /// @notice Minimal stand-in for a Safe (or any smart-contract wallet) acting
 ///         as `owner`/`operator`. Exercises that nothing in QuantaPolicy or
 ///         QuantaVault assumes those addresses are EOAs.

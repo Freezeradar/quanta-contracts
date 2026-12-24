@@ -120,8 +120,7 @@ contract QuantaVaultTest is QuantaBase {
         vm.prank(operator);
         deposit.sweep(address(fot), treasury, 0);
 
-        // vault held exactly 1000e18 before sweep (mint has no fee); the
-        // *outgoing* transfer takes a 5% fee, so treasury receives less.
+        // The transfer costs 5%, so the treasury receives less.
         assertEq(fot.balanceOf(treasury), 950e18);
         assertEq(fot.balanceOf(address(deposit)), 0);
     }
@@ -161,11 +160,11 @@ contract QuantaVaultTest is QuantaBase {
         vm.expectRevert(abi.encodeWithSelector(QuantaVault.NativeTransferFailed.selector, address(rejecter)));
         deposit.sweepNative(address(rejecter), 0);
 
-        // funds are NOT lost -- they simply stay in the vault
+        // the coins stay in the vault
         assertEq(address(deposit).balance, 1 ether);
     }
 
-    // -- owner withdrawal: deliberately unrestricted destination --
+    // -- owner withdrawal: to any address --
 
     function test_ownerWithdraw_toArbitraryAddress_succeeds() public {
         token.mint(address(deposit), 1_000e6);
@@ -206,7 +205,7 @@ contract QuantaVaultTest is QuantaBase {
         assertEq(token.balanceOf(external_), 1e6);
     }
 
-    // -- recovery: propose -> timelock -> execute, snapshot + live re-check --
+    // -- recovery: propose, wait 48 hours, execute --
 
     function test_recovery_fullLifecycle() public {
         token.mint(address(deposit), 1_000e6);
@@ -239,7 +238,7 @@ contract QuantaVaultTest is QuantaBase {
     function test_recovery_backupChangedAfterProposal_blocksStaleExecution() public {
         token.mint(address(deposit), 1_000e6);
         vm.prank(operator);
-        deposit.proposeRecovery(address(token)); // snapshots current backup
+        deposit.proposeRecovery(address(token));
 
         address newBackup = makeAddr("newBackup");
         vm.startPrank(owner);
@@ -252,8 +251,7 @@ contract QuantaVaultTest is QuantaBase {
         vm.expectRevert(QuantaVault.RecoveryDestinationChanged.selector);
         deposit.executeRecovery(address(token));
 
-        // old backup received nothing, new backup wasn't targeted either --
-        // the stale recovery must be re-proposed against the live backup.
+        // Neither backup wallet was paid; recovery has to be started again.
         assertEq(token.balanceOf(backup), 0);
         assertEq(token.balanceOf(newBackup), 0);
 
@@ -273,7 +271,7 @@ contract QuantaVaultTest is QuantaBase {
         policy.revokeOperator();
 
         vm.warp(block.timestamp + deposit.RECOVERY_TIMELOCK());
-        deposit.executeRecovery(address(token)); // still executable -- destination was already safe
+        deposit.executeRecovery(address(token)); // still works, same destination
         assertEq(token.balanceOf(backup), 1_000e6);
     }
 
@@ -295,7 +293,7 @@ contract QuantaVaultTest is QuantaBase {
         }
     }
 
-    /// @dev RECOVERY.md's worst case: owner key lost, operator gone.
+    /// @dev Owner key lost and no operator.
     function test_recovery_backupWalletAlone_canRecoverWithoutOperatorOrOwner() public {
         token.mint(address(deposit), 1_000e6);
         vm.prank(owner);
@@ -316,7 +314,7 @@ contract QuantaVaultTest is QuantaBase {
         uint256 executableAt = block.timestamp + deposit.RECOVERY_TIMELOCK();
 
         vm.warp(executableAt - 1);
-        vm.prank(operator); // compromised operator tries to stall it
+        vm.prank(operator); // tries to restart the clock
         vm.expectRevert(abi.encodeWithSelector(QuantaVault.RecoveryAlreadyPending.selector, executableAt));
         deposit.proposeRecovery(address(token));
 
@@ -335,8 +333,7 @@ contract QuantaVaultTest is QuantaBase {
         deposit.ownerWithdrawNative(address(0), 1 ether);
     }
 
-    /// @dev A token that returns `true` but moves nothing must not be
-    ///      reported as swept: the return value is never trusted.
+    /// @dev A token that returns true but moves nothing.
     function test_sweep_tokenThatLiesAboutSuccess_reverts() public {
         token.mint(address(deposit), 1e6);
         vm.mockCall(address(token), abi.encodeCall(token.transfer, (treasury, 1e6)), abi.encode(true));

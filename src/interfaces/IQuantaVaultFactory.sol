@@ -2,18 +2,13 @@
 pragma solidity 0.8.24;
 
 interface IQuantaVaultFactory {
-    /// @notice Deterministic address of the vault at `index` under `policy`.
-    ///         Pure function of (factory, policy, index) — computable before
-    ///         deployment and identical regardless of who calls it.
+    /// @notice Address of a vault, also before it is deployed.
     function computeVaultAddress(address policy, uint256 index) external view returns (address vault);
 
-    /// @notice Deploys the vault at `index` under `policy` if not already
-    ///         deployed. Permissionless and idempotent by design: the address
-    ///         is bound to (policy, index) by CREATE2, so a third party
-    ///         calling this early can only pay the deploy gas, never redirect
-    ///         ownership. Required by the independent recovery path.
+    /// @notice Deploys a vault, or returns it if it already exists. Anyone may
+    ///         call this; the caller pays the gas and gets no rights.
     function deployVault(address policy, uint256 index) external returns (address vault);
 
-    /// @notice True once `deployVault(policy, index)` has been called.
+    /// @notice True once the vault has been deployed.
     function isDeployed(address policy, uint256 index) external view returns (bool);
 }

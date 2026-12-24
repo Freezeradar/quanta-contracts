@@ -7,9 +7,7 @@ import {QuantaVault} from "../src/QuantaVault.sol";
 import {QuantaVaultFactory} from "../src/QuantaVaultFactory.sol";
 import {MockERC20} from "./mocks/MockERC20.sol";
 
-/// @notice Shared fixture: a factory, a policy, and one deployed vault under
-///         it, with a supported test token. Every test file builds on this
-///         rather than re-deriving the same wiring.
+/// @notice Setup shared by the tests: a factory, a policy, a vault and a token.
 contract QuantaBase is Test {
     QuantaVaultFactory internal factory;
     QuantaPolicy internal policy;

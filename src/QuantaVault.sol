@@ -11,38 +11,27 @@ import {GPv2Order} from "./libraries/GPv2Order.sol";
 import {VaultClone} from "./libraries/VaultClone.sol";
 
 /// @title QuantaVault
-/// @notice One instance per deposit/weekly/monthly address, deployed lazily
-///         via CREATE2 by {QuantaVaultFactory}. Holds no configuration of
-///         its own: every authorization decision defers to
-///         {IQuantaPolicy}, so a vault's behavior is entirely determined by
-///         its policy and can be reasoned about (and audited) once.
-/// @dev Non-upgradeable. This code runs behind a minimal proxy ({VaultClone})
-///      whose `policy` and `vaultIndex` are part of the proxy's own code: there
-///      is no initializer, no admin and no way to point it elsewhere.
+/// @notice Holds the money of one deposit, weekly or monthly address. It has no
+///         settings of its own; who may do what is decided by {QuantaPolicy}.
+/// @dev Runs behind a minimal proxy ({VaultClone}) that carries `policy` and
+///      `vaultIndex` in its code. No initializer, no admin, no upgrade.
 ///
-///      Two invariants this contract exists to prove:
-///      1. The operator can never move funds to a destination the policy owner
-///         did not authorize.
-///      2. The owner can always take everything out. No timelock, no flag, no
-///         pause and nothing FreezeRadar thinks about where the money came from
-///         is ever consulted by an owner function. The only party that can stop
-///         an owner is the issuer of a token, inside that token's own contract.
+///      Two rules must always hold:
+///      1. The operator can only send money where the owner has allowed it.
+///      2. The owner can always withdraw everything. Only the issuer of a token
+///         can prevent that, inside its own contract.
 contract QuantaVault is ReentrancyGuard {
     using SafeERC20 for IERC20;
 
-    /// @notice CoW Protocol GPv2Settlement — identical address on every EVM
-    ///         network CoW is deployed to (deterministic CREATE2 by CoW
-    ///         themselves). No-op on chains without CoW: a high-level call to
-    ///         an address with no code reverts, so {authorizeSwap} simply
-    ///         fails closed there rather than misbehaving.
+    /// @notice CoW Protocol, same address on every chain it supports. On other
+    ///         chains there is no code here and {authorizeSwap} reverts.
     address public constant GPV2_SETTLEMENT = 0x9008D19f58AAbD9eD0D60971565AA8510560ab41;
     address public constant GPV2_VAULT_RELAYER = 0xC92E8bdf79f0507f65a392b0ab4667716BFE0110;
 
     uint32 public constant MAX_ORDER_TTL = 30 minutes;
     uint64 public constant RECOVERY_TIMELOCK = 48 hours;
 
-    /// @dev The implementation itself. Calls that do not come through a proxy
-    ///      have no policy to answer to, so they are refused.
+    /// @dev Used to refuse calls that do not come through a proxy.
     address private immutable IMPLEMENTATION = address(this);
 
     struct PendingRecovery {
@@ -51,11 +40,10 @@ contract QuantaVault is ReentrancyGuard {
         bool exists;
     }
 
-    /// @dev Keyed by token address; `address(0)` represents the native asset.
+    /// @dev By token; address(0) is the native coin.
     mapping(address token => PendingRecovery) public pendingRecovery;
 
-    /// @dev Local record of swap terms this vault has presigned, keyed by
-    ///      the CoW order UID we ourselves derived from those terms.
+    /// @dev CoW orders signed by this vault, by order UID.
     mapping(bytes orderUid => bool authorized) public authorizedOrder;
 
     event Swept(address indexed token, address indexed to, uint256 amount, uint256 siblingIndex);
@@ -102,8 +90,8 @@ contract QuantaVault is ReentrancyGuard {
         _;
     }
 
-    /// @dev The policy itself counts as the owner: it only ever calls here from
-    ///      {QuantaPolicy-withdrawFromVaults}, which only the owner can call.
+    /// @dev The policy counts as the owner. It only calls a vault from
+    ///      {QuantaPolicy-withdrawFromVaults}, which is for the owner alone.
     modifier onlyOwner() {
         IQuantaPolicy policy_ = policy();
         if (msg.sender != policy_.owner() && msg.sender != address(policy_)) revert NotOwner();
@@ -124,13 +112,11 @@ contract QuantaVault is ReentrancyGuard {
         return VaultClone.args();
     }
 
-    // Coins are accepted by the proxy itself, before any of this code runs.
+    // There is no receive function: the proxy itself accepts coins.
 
     // ---------------------------------------------------------------------
-    // Sweep — operator-triggered, full balance, destination is never a
-    // free parameter: it must be the treasury, an
-    // explicitly allowlisted address, or a sibling vault under this same
-    // policy.
+    // Sweep: the operator collects the full balance. It may only go to the
+    // treasury, an allowed address or another vault of the same policy.
     // ---------------------------------------------------------------------
 
     function sweep(address token, address to, uint256 siblingIndex) external nonReentrant onlyOperator {
@@ -161,14 +147,11 @@ contract QuantaVault is ReentrancyGuard {
         revert DestinationNotAllowed(to);
     }
 
-    /// @dev Every token exit goes through here. It deliberately does NOT look
-    ///      at `transfer`'s return value: TRON mainnet USDT
-    ///      (TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t) declares `returns (bool)`
-    ///      but returns FALSE on success, so SafeERC20.safeTransfer reverts
-    ///      on it and would lock that balance in this immutable contract
-    ///      forever. Older tokens return nothing at all. What all of them
-    ///      agree on is the balance, so that is what is checked: this vault
-    ///      must be down by at least `amount`, or the call reverts.
+    /// @dev Every token transfer goes through here. It checks the balance and
+    ///      not the return value: USDT on TRON
+    ///      (TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t) returns false on success, and
+    ///      some older tokens return nothing. With SafeERC20 that USDT could
+    ///      never leave the vault.
     function _transferToken(address token, address to, uint256 amount) private {
         uint256 balanceBefore = IERC20(token).balanceOf(address(this));
         Address.functionCall(token, abi.encodeCall(IERC20.transfer, (to, amount)));
@@ -176,12 +159,8 @@ contract QuantaVault is ReentrancyGuard {
     }
 
     // ---------------------------------------------------------------------
-    // Owner withdrawal — deliberately unrestricted destination. This is the
-    // customer's own money and their own key; the policy owner is the
-    // ultimate authority the whole system defers to. A compromised owner key
-    // can call this and no on-chain mechanism here can or should stop it —
-    // see the plan's threat model for why enterprise tenants should make
-    // `owner` a Safe multisig rather than an EOA.
+    // Owner withdrawal: to any address, at any time. Whoever has the owner key
+    // has the money, so companies should use a Safe multisig as owner.
     // ---------------------------------------------------------------------
 
     function ownerWithdraw(address token, address to, uint256 amount) external nonReentrant onlyOwner {
@@ -199,11 +178,8 @@ contract QuantaVault is ReentrancyGuard {
         emit NativeOwnerWithdrawal(to, amount);
     }
 
-    /// @notice Any call the owner wants this vault to make. The way out for
-    ///         whatever the two functions above cannot move: an NFT, a token
-    ///         with unusual rules, an airdrop that has to be claimed.
-    /// @dev Gives the owner no power over funds they did not already have, and
-    ///      gives nobody else anything.
+    /// @notice Lets the owner make any call from this vault, for example to
+    ///         move an NFT, claim an airdrop or handle an unusual token.
     function ownerExecute(address target, uint256 value, bytes calldata data)
         external
         nonReentrant
@@ -221,26 +197,16 @@ contract QuantaVault is ReentrancyGuard {
     }
 
     // ---------------------------------------------------------------------
-    // Recovery — operator or backup wallet proposes, owner can veto,
-    // destination is
-    // snapshotted at proposal time AND re-checked at execution time. Either
-    // protection alone leaves a boundary case open: a snapshot alone would
-    // execute to a backup wallet the owner has since deliberately changed
-    // away from (if the vault forgot to re-check); a live-read alone is
-    // vulnerable to the backup changing in the window between proposal and
-    // execution without the change being intentional for this recovery.
-    // Both together close both cases.
+    // Recovery, for a lost owner key: the operator or the backup wallet starts
+    // it, the owner has 48 hours to cancel, and the money can only go to the
+    // backup wallet. The destination is stored at the start and compared again
+    // at the end, so changing the backup wallet stops a running recovery.
     // ---------------------------------------------------------------------
 
-    /// @notice The backup wallet may propose too, not only the operator: if
-    ///         the owner key is lost AND FreezeRadar is gone (or revoked),
-    ///         nobody else is left who could start a recovery. It grants the
-    ///         backup wallet nothing it is not already the fixed destination
-    ///         of, and the owner still has the full timelock to veto.
-    /// @dev A pending proposal cannot be re-proposed to the same destination.
-    ///      Otherwise a compromised operator could restart the 48h clock
-    ///      forever and hold the funds of a customer who lost the owner key.
-    ///      A proposal made stale by a backup change can be replaced.
+    /// @notice The backup wallet can start this without the operator, so it also
+    ///         works when FreezeRadar is gone.
+    /// @dev A running recovery cannot be started again for the same wallet.
+    ///      Otherwise a stolen operator key could restart the 48 hours forever.
     function proposeRecovery(address token) external {
         address destination = policy().backupWallet();
         if (msg.sender != policy().operator() && msg.sender != destination) revert NotRecoveryProposer();
@@ -281,13 +247,9 @@ contract QuantaVault is ReentrancyGuard {
     }
 
     // ---------------------------------------------------------------------
-    // CoW Protocol swap authorization — same-chain only, feature-flagged per
-    // policy, and constrained so that even a fully compromised operator
-    // cannot turn a swap into an arbitrary withdrawal: sell/buy token must
-    // both be on the supported registry, the receiver must be an address the
-    // policy already allows, the order must expire quickly, and partial
-    // fills are rejected outright. See the plan's CoW security design
-    // section for the full threat rationale.
+    // Swaps through CoW Protocol. Off unless the owner enables them. Both
+    // tokens must be supported, the receiver must be an allowed destination,
+    // the order expires within 30 minutes and cannot be filled in parts.
     // ---------------------------------------------------------------------
 
     struct SwapConstraints {
@@ -332,8 +294,7 @@ contract QuantaVault is ReentrancyGuard {
         bytes32 orderDigest = GPv2Order.hash(order, domainSeparator);
         orderUid = GPv2Order.packOrderUidParams(orderDigest, address(this), c.validTo);
 
-        // Reset-then-set: never leave a stale non-zero approval sitting on
-        // the relayer between orders.
+        // Replaces what is left of an earlier approval.
         IERC20(c.sellToken).forceApprove(GPV2_VAULT_RELAYER, 0);
         IERC20(c.sellToken).forceApprove(GPV2_VAULT_RELAYER, c.sellAmount);
 
@@ -343,9 +304,7 @@ contract QuantaVault is ReentrancyGuard {
         IGPv2Settlement(GPV2_SETTLEMENT).setPreSignature(orderUid, true);
     }
 
-    /// @notice Zeroes any lingering relayer approval for `token`. Callable by
-    ///         owner or operator — cleanup is not a privileged action, unlike
-    ///         granting the approval in the first place.
+    /// @notice Removes the approval of the CoW relayer for `token`.
     function revokeSwapApproval(address token) external {
         if (msg.sender != policy().owner() && msg.sender != policy().operator()) revert NotOwnerOrOperator();
         IERC20(token).forceApprove(GPV2_VAULT_RELAYER, 0);

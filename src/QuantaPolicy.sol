@@ -6,19 +6,15 @@ import {IQuantaVault} from "./interfaces/IQuantaVault.sol";
 import {IQuantaVaultFactory} from "./interfaces/IQuantaVaultFactory.sol";
 
 /// @title QuantaPolicy
-/// @notice Per-tenant custody policy. Vaults hold no state of their own and
-///         always defer to this contract for authorization decisions.
-/// @dev Non-upgradeable, one instance per Quanta tenant per chain, created
-///      and initialized in one transaction by {QuantaVaultFactory}. The core asymmetry: destination ADDITIONS and operator
-///      ROTATION are timelocked (24h) because they are how an attacker would
-///      try to redirect future sweeps; destination REMOVAL and operator
-///      REVOCATION are instant, with no timelock, because in an incident a
-///      delay is the danger, not the safeguard.
+/// @notice The rules of one customer on one chain: who may move money and where
+///         it may go. Vaults keep no settings and ask this contract every time.
+/// @dev Created and initialized in one transaction by {QuantaVaultFactory}. Not
+///      upgradeable. Adding a destination or changing the operator takes 24
+///      hours, because that is how a thief would redirect money. Removing a
+///      destination or revoking the operator works at once.
 ///
-///      `owner` holds ultimate, un-timelocked authority via
-///      {QuantaVault-ownerWithdraw} — this contract cannot and does not
-///      try to add a delay there. Enterprise tenants should set `owner` to a
-///      Safe multisig, not rely on this contract to gate that key.
+///      The owner is not limited by any of this ({QuantaVault-ownerWithdraw}).
+///      Companies should use a Safe multisig as owner.
 contract QuantaPolicy {
     uint64 public constant DESTINATION_TIMELOCK = 24 hours;
     uint64 public constant OPERATOR_TIMELOCK = 24 hours;
@@ -92,9 +88,8 @@ contract QuantaPolicy {
         _;
     }
 
-    /// @dev Runs once, for the implementation every policy points to. `factory`
-    ///      is immutable, so all policies share it. The implementation itself is
-    ///      never initialized and only the factory could do so.
+    /// @dev Runs once, for the implementation that all policies share. The
+    ///      implementation itself is never initialized.
     constructor(IQuantaVaultFactory factory_) {
         if (address(factory_) == address(0)) revert ZeroAddress();
         factory = factory_;
@@ -113,7 +108,7 @@ contract QuantaPolicy {
         {
             revert ZeroAddress();
         }
-        // Recovery exists for a lost owner key; the same key twice is none.
+        // The backup is there for a lost owner key, so it must be another key.
         if (backupWallet_ == owner_) revert BackupIsOwner();
         _requireNotOperator(operator_, owner_);
         _requireNotOperator(operator_, treasury_);
@@ -132,8 +127,7 @@ contract QuantaPolicy {
         }
     }
 
-    /// @dev What "FreezeRadar never holds your funds" means in code: the
-    ///      automation key can never be the owner or a place money goes to.
+    /// @dev The operator can never be the owner or a place money goes to.
     function _requireNotOperator(address operator_, address wallet) private pure {
         if (operator_ == wallet) revert OperatorCannotHoldFunds();
     }
@@ -146,7 +140,7 @@ contract QuantaPolicy {
     }
 
     // ---------------------------------------------------------------------
-    // Owner exit across many vaults in one transaction
+    // Withdraw from many vaults at once
     // ---------------------------------------------------------------------
 
     struct Withdrawal {
@@ -158,11 +152,10 @@ contract QuantaPolicy {
         uint256 amount;
     }
 
-    /// @notice Takes money out of any number of vaults with one signature,
-    ///         deploying the ones that do not exist yet. Used to return a payment
-    ///         to its sender, and to leave with everything at once.
-    /// @dev All or nothing: if one token refuses (its issuer froze that vault),
-    ///      leave that entry out. The other vaults are not affected by it.
+    /// @notice Withdraws from any number of vaults in one transaction and
+    ///         deploys the ones that do not exist yet.
+    /// @dev All or nothing. If a token issuer has frozen one of the vaults,
+    ///      leave that entry out.
     function withdrawFromVaults(Withdrawal[] calldata withdrawals) external onlyOwner {
         for (uint256 i = 0; i < withdrawals.length; i++) {
             Withdrawal calldata w = withdrawals[i];
@@ -177,7 +170,7 @@ contract QuantaPolicy {
     }
 
     // ---------------------------------------------------------------------
-    // Destination allowlist: additions are timelocked, removal is instant
+    // Allowed destinations: adding takes 24 hours, removing is instant
     // ---------------------------------------------------------------------
 
     function proposeDestination(address destination) external onlyOwner {
@@ -205,8 +198,7 @@ contract QuantaPolicy {
         emit DestinationProposalCanceled(destination);
     }
 
-    /// @notice Instant, no timelock — deliberate. An emergency response must
-    ///         never wait 24 hours to cut off a destination.
+    /// @notice Works at once, so a bad destination can be cut off immediately.
     function removeDestination(address destination) external onlyOwner {
         allowedDestination[destination] = false;
         delete pendingDestination[destination];
@@ -214,7 +206,7 @@ contract QuantaPolicy {
     }
 
     // ---------------------------------------------------------------------
-    // Treasury / backup — highest-value destinations, same 24h timelock
+    // Treasury and backup wallet: same 24 hours
     // ---------------------------------------------------------------------
 
     function proposeDestinations(address treasury_, address backupWallet_) external onlyOwner {
@@ -232,12 +224,8 @@ contract QuantaPolicy {
         emit TreasuryBackupProposalCanceled();
     }
 
-    /// @dev Emits {TreasuryBackupCommitted} which the off-chain consolidation
-    ///      engine watches to invalidate and re-propose any pending recovery
-    ///      whose snapshot destination no longer matches. On-chain,
-    ///      {QuantaVault-executeRecovery} independently re-checks the
-    ///      snapshot against the live `backupWallet` at execution time, so
-    ///      correctness never depends on the off-chain watcher noticing.
+    /// @dev A pending recovery to the old backup wallet stops working after
+    ///      this: {QuantaVault-executeRecovery} compares the two.
     function commitDestinations() external onlyOwner {
         PendingTreasuryBackup memory p = pendingTreasuryBackup;
         if (!p.exists) revert NoPendingChange();
@@ -255,7 +243,7 @@ contract QuantaPolicy {
     }
 
     // ---------------------------------------------------------------------
-    // Operator — rotation is timelocked, revocation is instant
+    // Operator: changing takes 24 hours, revoking is instant
     // ---------------------------------------------------------------------
 
     function proposeOperator(address operator_) external onlyOwner {
@@ -282,9 +270,7 @@ contract QuantaPolicy {
         emit OperatorChangeCommitted(p.operator);
     }
 
-    /// @notice Instant, no timelock, callable at any time including while a
-    ///         rotation is pending. The customer's single fastest lever to
-    ///         cut off automation entirely.
+    /// @notice Stops all automation at once. Also drops a pending change.
     function revokeOperator() external onlyOwner {
         emit OperatorRevoked(operator);
         operator = address(0);
@@ -292,15 +278,11 @@ contract QuantaPolicy {
     }
 
     // ---------------------------------------------------------------------
-    // Owner transfer — no timelock. `owner` already holds ultimate authority
-    // via ownerWithdraw; a delay here would be theatre, not safety. It is
-    // two-step because a typo is not an attack: with one step, a wrong
-    // address would permanently give away every vault under this policy.
-    // Enterprise customers should make `owner` a Safe multisig.
+    // Ownership: two steps, so a mistyped address cannot lose the vaults. No
+    // waiting time, because the owner can withdraw everything anyway.
     // ---------------------------------------------------------------------
 
     /// @notice Starts a transfer. Pass `address(0)` to cancel a pending one.
-
     function transferOwnership(address newOwner) external onlyOwner {
         pendingOwner = newOwner;
         emit OwnershipTransferStarted(owner, newOwner);
@@ -315,7 +297,7 @@ contract QuantaPolicy {
     }
 
     // ---------------------------------------------------------------------
-    // Supported token registry — allowlist, never auto-discovered
+    // Tokens the operator may collect
     // ---------------------------------------------------------------------
 
     function setSupportedToken(address token, bool supported) external onlyOwner {
@@ -334,28 +316,21 @@ contract QuantaPolicy {
     }
 
     // ---------------------------------------------------------------------
-    // Views used by vaults
+    // Checks used by the vaults
     // ---------------------------------------------------------------------
 
-    /// @notice True if `to` may receive a sweep or swap payout: the treasury,
-    ///         or an address the owner explicitly allowlisted. Does not cover
-    ///         sibling vaults — see {isSiblingVault}.
-    /// @dev The backup wallet is deliberately NOT included. It is reached only
-    ///      through recovery, with its 48h in which the owner can cancel. If
-    ///      the operator could sweep to it directly, a stolen operator key plus
-    ///      a stolen backup key would empty every vault at once.
+    /// @notice True for the treasury and for addresses the owner has allowed.
+    /// @dev The backup wallet is not included. It is only paid through
+    ///      recovery, where the owner has 48 hours to cancel. Otherwise a stolen
+    ///      operator key and a stolen backup key could empty every vault.
     function isAllowedDestination(address to) public view returns (bool) {
         if (to == treasury) return true;
         return allowedDestination[to];
     }
 
-    /// @notice True if `to` is the deterministic address of a vault under
-    ///         this exact policy at `index`. O(1): no enumeration, no
-    ///         per-vault allowlist entry required. Lets the consolidation
-    ///         engine sweep into a brand-new weekly/monthly vault without a
-    ///         24h round trip, while still cryptographically confining the
-    ///         operator to this policy's own vault tree — `index` alone
-    ///         cannot forge an address belonging to a different policy.
+    /// @notice True if `to` is the vault with this `index` under this policy.
+    ///         This is how money moves into a new weekly vault without waiting
+    ///         24 hours for a new destination.
     function isSiblingVault(address to, uint256 index) external view returns (bool) {
         return factory.computeVaultAddress(address(this), index) == to;
     }

@@ -50,8 +50,7 @@ contract ReentrantOwner {
     }
 }
 
-/// @notice Attempts to break in, written from the attacker's side. Each test is
-///         one way to steal, take over, redirect or block; all must fail.
+/// @notice One attack per test. All of them must fail.
 contract QuantaAttacksTest is QuantaBase {
     function _config(address owner_, address treasury_, address backup_, address operator_)
         internal
@@ -178,7 +177,7 @@ contract QuantaAttacksTest is QuantaBase {
         factory.createPolicy(_config(owner, treasury, owner, operator));
     }
 
-    // 7. Everything a stolen operator key can call
+    // 7. Every call a stolen operator key can make
     function testFuzz_attack_stolenOperatorKey(address to, uint256 sibling) public {
         vm.assume(to != treasury && to != address(0));
         QuantaVault vault = _deployVault(0);
@@ -297,7 +296,7 @@ contract QuantaAttacksTest is QuantaBase {
         assertEq(address(vault).code.length, 0x73);
     }
 
-    /// @dev What the redesign was for: a vault must be cheap to deploy.
+    /// @dev Deploying a vault has to stay cheap.
     function test_vaultDeployment_isCheap() public {
         uint256 before = gasleft();
         factory.deployVault(address(policy), 0);

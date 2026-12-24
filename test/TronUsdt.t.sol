@@ -13,15 +13,11 @@ interface ITronUsdt {
     function pause() external;
 }
 
-/// @notice Runs the vault against the REAL bytecode of TRON mainnet USDT
-///         (TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t, fetched with
-///         `wallet/getcontract`), not a mock. That token declares
-///         `transfer(...) returns (bool)` but returns FALSE on success, which
-///         every "check the returned bool" helper (OZ SafeERC20 included)
-///         treats as a failure -- and would lock the vault's USDT for good.
-///         The fixture differs from mainnet only in the TVM-only opcodes
-///         CALLTOKENVALUE (0xd2) and CALLTOKENID (0xd3) of the non-payable
-///         guards, replaced by PUSH0: both are 0 in a plain call.
+/// @notice Runs the vault with the real code of USDT on TRON
+///         (TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t, from `wallet/getcontract`).
+///         Its `transfer` returns false on success.
+/// @dev The opcodes CALLTOKENVALUE (0xd2) and CALLTOKENID (0xd3) exist only on
+///      TRON. The fixture has PUSH0 in their place, both are 0 in normal calls.
 contract TronUsdtTest is QuantaBase {
     ITronUsdt internal usdt;
     QuantaVault internal vault;

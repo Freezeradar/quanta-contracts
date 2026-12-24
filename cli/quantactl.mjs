@@ -1,27 +1,20 @@
 #!/usr/bin/env node
-// quantactl — independent recovery CLI for Quanta vaults.
+// quantactl: withdraw from Quanta vaults without FreezeRadar.
 //
-// This tool has NO dependency on any FreezeRadar service, database, or API.
-// It talks directly to the immutable QuantaVaultFactory and QuantaVault
-// contracts over a public RPC endpoint, using only a private key you hold.
-// It is meant to keep working even if FreezeRadar's servers are offline,
-// compromised, or gone entirely. See ../RECOVERY.md for the full walkthrough.
+// It talks to the contracts through any public RPC endpoint and uses only your
+// own keys. The full guide is in ../RECOVERY.md.
 //
-// Usage:
 //   quantactl derive     --chain <ethereum|tron> --rpc <url> --factory <addr> --policy <addr> --from <n> --to <n>
 //   quantactl scan       --chain <ethereum|tron> --rpc <url> --factory <addr> --policy <addr> --from <n> --to <n> --tokens <addr,addr,...>
 //   quantactl deploy     --chain <ethereum|tron> --rpc <url> --factory <addr> --policy <addr> --index <n>
 //   quantactl withdraw   --chain <ethereum|tron> --rpc <url> --vault <addr> --token <addr|native> --to <addr> --amount <raw|max>
 //   quantactl drain-all  --chain <ethereum|tron> --rpc <url> --factory <addr> --policy <addr> --from <n> --to <n> --tokens <addr,addr,...> --to-address <addr>
 //
-// Private keys are read from environment variables, never from argv, so they
-// never land in shell history or process listings:
-//   QUANTA_SENDER_KEY  — pays gas for `deploy` (any funded key; deployVault
-//                          is permissionless, so this need not be the owner)
-//   QUANTA_OWNER_KEY   — signs `withdraw` and `drain-all`; MUST be the
-//                          policy's `owner` key (or a Safe owner submitting
-//                          through your own multisig tooling — this CLI only
-//                          covers the EOA-owner path directly)
+// Keys come from the environment, so they do not end up in your shell history:
+//   QUANTA_SENDER_KEY  pays the gas for deploying, any funded key works
+//   QUANTA_OWNER_KEY   the owner key of your policy, signs withdrawals
+//
+// If the owner is a Safe multisig, send the same calls from the Safe instead.
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -86,9 +79,8 @@ function indexRange(args) {
 	return indices;
 }
 
-// drain-all keeps going when one step fails (one frozen token or vault must
-// not strand the others), but the run as a whole still ends in an error that
-// lists everything left behind.
+// drain-all continues after an error, for example a frozen vault, and lists at
+// the end what could not be withdrawn.
 function stepRunner() {
 	const failed = [];
 	return {
@@ -108,8 +100,7 @@ function stepRunner() {
 }
 
 // ---------------------------------------------------------------------
-// EVM backend (viem) — Ethereum and any other EVM chain the factory has
-// been deployed to.
+// EVM chains
 // ---------------------------------------------------------------------
 
 async function evmClient(rpcUrl) {
@@ -127,9 +118,7 @@ async function evmWalletClient(rpcUrl, privateKeyHex) {
 	};
 }
 
-// A printed tx hash is not a withdrawal. Every write waits for its receipt and
-// throws if the chain rejected it, so nobody closes this tool believing funds
-// moved when they did not.
+// Waits for the receipt and throws if the transaction failed.
 async function evmSend(client, { account, wallet }, label, call) {
 	const hash = await wallet.writeContract({ ...call, account, chain: null });
 	console.log(`${label} tx: ${hash}`);
@@ -211,11 +200,10 @@ async function evmDeploy(args) {
 	});
 }
 
-// A call to an address with no code succeeds and does nothing, so withdrawing
-// from a vault that was never deployed would look like a success.
+// A call to an address without code succeeds and does nothing.
 async function assertEvmContract(client, vault) {
 	const code = await client.getCode({ address: vault });
-	if (!code || code === "0x") throw new Error(`${vault} is not deployed yet -- run "deploy" for its index first`);
+	if (!code || code === "0x") throw new Error(`${vault} is not deployed yet, run "deploy" for its index first`);
 }
 
 async function evmWithdraw(args) {
@@ -273,8 +261,7 @@ async function evmDrainAll(args) {
 		let deployed = await evmIsDeployed(client, factory, policy, index);
 		const nativeBalance = await client.getBalance({ address });
 
-		// A failed balance read must fail this vault, never count as "empty": the
-		// customer would walk away from a vault that still holds money.
+		// If a balance cannot be read, report this vault as failed, not as empty.
 		const tokenBalances = {};
 		for (const token of tokens) {
 			tokenBalances[token] = await client.readContract({
@@ -286,15 +273,13 @@ async function evmDrainAll(args) {
 		}
 		const hasAnyFunds = nativeBalance > 0n || Object.values(tokenBalances).some((b) => b > 0n);
 		if (!hasAnyFunds) {
-			console.log(`[${index}] ${address} — empty, skipping`);
+			console.log(`[${index}] ${address}: empty`);
 			return;
 		}
 
 		if (!deployed) {
-			console.log(`[${index}] ${address} — undeployed but holds funds, deploying via public factory...`);
-			// evmSend waits for the deploy to actually confirm before the
-			// withdrawal below: otherwise that call gets its gas estimated
-			// against stale pre-deploy state (vault still looks codeless).
+			console.log(`[${index}] ${address}: not deployed yet, deploying...`);
+			// Must be confirmed first, or the gas estimate for the withdrawal is wrong.
 			await evmSend(client, sender, `[${index}] deploy`, {
 				address: factory,
 				abi: FACTORY_ABI,
@@ -327,26 +312,15 @@ async function evmDrainAll(args) {
 }
 
 // ---------------------------------------------------------------------
-// TRON backend (tronweb) — same command surface, TVM transaction lifecycle.
-// TVM uses the same computeVaultAddress/isDeployed view functions and the
-// same ABI shape as the EVM contracts (same Solidity source); only
-// transaction construction/signing differs, which is what TronWeb handles.
+// TRON
 // ---------------------------------------------------------------------
 
-// TRON zero address (T-encoding of 20 zero bytes) — used as a placeholder
-// "owner_address" for read-only calls with no key. TronGrid's
-// triggerconstantcontract requires SOME owner_address even for pure views
-// that never read msg.sender, so derive/scan (which intentionally need no
-// key, per the CLI's own --help) would otherwise fail with
-// "owner_address isn't set".
+// TRON's zero address. Read-only calls need some sender address, even without a
+// key.
 const TRON_ZERO_ADDRESS = "T9yD14Nj9j7xAB4dbGeiX9h8unkKHxuWwb";
 
-// tronweb's default feeLimit (when .send() is called with no options) is far
-// too low for these calls. A vault deploy needs ~72k energy with the current
-// factory (~7 TRX at 100 sun/energy) and ~1.64M with the first two (~164 TRX),
-// which this script still has to be able to empty. Every write in this
-// file uses one generous shared cap; underlying energy actually consumed is
-// what gets charged, so this only bounds the worst case, it doesn't spend it.
+// Upper limit only, unused energy is not charged. Deploying a vault takes about
+// 7 TRX with the current factory and about 164 TRX with the first version.
 const TRON_FEE_LIMIT = 300_000_000; // 300 TRX
 
 async function tronClient(rpcUrl, privateKeyHex) {
@@ -363,20 +337,11 @@ function tronAbiFunction(abi, name) {
 	return abi.find((f) => f.type === "function" && f.name === name);
 }
 
-// tronweb's contract().call() returns single-value outputs as an
-// array-like object with the ABI's output name ALSO attached as a property
-// (e.g. ['0x41...', vault: '0x41...']) rather than a plain string. Passing
-// that whole object to address.fromHex() doesn't throw -- it just silently
-// returns the object unchanged, producing a garbage "address" downstream.
+// TronWeb returns a single value inside an array.
 function unwrapSingle(result) {
 	return Array.isArray(result) ? result[0] : result;
 }
 
-// TRON has no eth_estimateGas equivalent, but the same race exists: if a
-// withdraw is submitted right after a deploy without waiting for the deploy
-// to actually confirm, it can execute against an address TronGrid still
-// reports as codeless and fail. Poll until the deploy's receipt is in and
-// confirm it actually succeeded before touching the vault it created.
 async function waitForTronConfirmation(tronWeb, txID, { timeoutMs = 60000, intervalMs = 3000 } = {}) {
 	const deadline = Date.now() + timeoutMs;
 	while (Date.now() < deadline) {
@@ -387,8 +352,7 @@ async function waitForTronConfirmation(tronWeb, txID, { timeoutMs = 60000, inter
 	throw new Error(`Timed out waiting for confirmation of ${txID}`);
 }
 
-// TRON counterpart of evmSend: broadcast, wait, and throw unless the contract
-// call itself succeeded.
+// Waits for the receipt and throws if the contract call failed.
 async function tronSend(tronWeb, label, method) {
 	const tx = await method.send({ feeLimit: TRON_FEE_LIMIT });
 	console.log(`${label} tx: ${tx}`);
@@ -494,7 +458,7 @@ async function tronDrainAll(args) {
 		let deployed = unwrapSingle(await factoryContract.isDeployed(policy, index).call());
 		const nativeBalance = BigInt(await senderTron.trx.getBalance(address));
 
-		// Same rule as evmDrainAll: an unreadable balance fails the vault.
+		// If a balance cannot be read, report this vault as failed, not as empty.
 		const tokenBalances = {};
 		for (const token of tokens) {
 			const tokenContract = await senderTron.contract(ERC20_ABI, token);
@@ -502,12 +466,12 @@ async function tronDrainAll(args) {
 		}
 		const hasAnyFunds = nativeBalance > 0n || Object.values(tokenBalances).some((b) => b > 0n);
 		if (!hasAnyFunds) {
-			console.log(`[${index}] ${address} — empty, skipping`);
+			console.log(`[${index}] ${address}: empty`);
 			return;
 		}
 
 		if (!deployed) {
-			console.log(`[${index}] ${address} — undeployed but holds funds, deploying via public factory...`);
+			console.log(`[${index}] ${address}: not deployed yet, deploying...`);
 			await tronSend(senderTron, `[${index}] deploy`, factoryContract.deployVault(policy, index));
 			deployed = true;
 		}
@@ -539,7 +503,7 @@ async function main() {
 	const args = parseArgs(rest);
 
 	if (!command || command === "--help" || command === "-h") {
-		console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 24).join("\n"));
+		console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(1, 18).join("\n"));
 		process.exit(command ? 0 : 1);
 	}
 
