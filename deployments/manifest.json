@@ -137,7 +137,8 @@
 			"deployTxHash": "0x9e23a0d848a4978d5685e3b0acb07635cfd9cbae12bf06095cfde4804f6a010f",
 			"deployedAt": "2026-12-22T09:06:00Z",
 			"bytecodeHash": "0xa99b527d74412697c6d3b009a32f700162d34030991ff89a3d7a9c8250102cc1",
-			"verified": false,
+			"verified": true,
+			"sourcifyUrl": "https://repo.sourcify.dev/11155111/0x27d0a2bb4Cf3aab2D0102f14844A9d89F1b9C28c",
 			"explorerUrl": "https://sepolia.etherscan.io/address/0x27d0a2bb4Cf3aab2D0102f14844A9d89F1b9C28c",
 			"testTransactions": {
 				"ownerExit": {

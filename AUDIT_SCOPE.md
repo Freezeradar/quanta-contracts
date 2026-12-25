@@ -74,7 +74,9 @@ Please check that these hold, and that nothing else gives the same power:
   extra bytes that accept coins without calling the implementation.
 - The CREATE2 prefix, `0xff` on EVM chains and `0x41` on TRON.
 - TRON itself. The code is compiled with the normal Solidity compiler and not
-  with TRON's own build. We have not checked that both give the same result.
+  with TRON's own build. The two builds (`0.8.24` and `tv_0.8.24`) have the same
+  function selectors but different bytecode. All 109 tests also pass with the
+  contracts from TRON's build. That ran on an EVM and not on a TRON node.
 - `ownerExecute`, which lets a vault call any contract.
 - Reentrancy between collection, withdrawal and recovery of the same vault.
 - `authorizeSwap`: can a stolen operator key send money elsewhere through a swap?
@@ -90,7 +92,6 @@ Please check that these hold, and that nothing else gives the same power:
   the owner cancels it.
 - A token issuer can freeze a vault in its own token. The contracts cannot do
   anything about that.
-- No static analysis tool has been run yet.
 
 ## Tests
 
@@ -107,14 +108,29 @@ Please check that these hold, and that nothing else gives the same power:
 | `QuantaNeverLockedTest` | 15 | The owner can always withdraw |
 | `QuantaInvariantTest` | 7 | Random calls, six invariants |
 
+## Static analysis
+
+Slither ran on commit `8efae2e` on 2026-12-25 (`slither . --filter-paths
+"lib/|test/|script/" --exclude-informational --exclude-optimization`). It
+reported 23 results. We found no bug among them, but please check our reading:
+
+| Detector | Where | Our reading |
+|---|---|---|
+| `arbitrary-send-eth` | `_sendValue` | Only reached through `ownerExecute`. The owner may send anywhere |
+| `reentrancy-balance` | `withdrawFromVaults` | Owner only. Every amount goes where the owner chose, and the vault functions are `nonReentrant` |
+| `incorrect-equality` | `amount == 0` | Refuses empty transfers |
+| `unused-return` | `_transferToken` | Intended, the balance is checked instead (USDT on TRON) |
+| `missing-zero-check` | `transferOwnership`, `sweepNative` | Zero cancels a pending transfer. `sweepNative` checks the destination list, which cannot hold zero |
+| `calls-loop`, `reentrancy-events`, `timestamp` | several | Intended |
+
 ## Test networks
 
 All addresses and test transactions are in
 [`deployments/manifest.json`](./deployments/manifest.json).
 
 - **Sepolia:** the current version is deployed at
-  `0x27d0a2bb4Cf3aab2D0102f14844A9d89F1b9C28c`. Its source is not verified on
-  Etherscan yet.
+  `0x27d0a2bb4Cf3aab2D0102f14844A9d89F1b9C28c`. The source of the
+  factory, policy and vault is verified on Sourcify.
 - **Nile (TRON):** only the first version is deployed. The current version still
   has to be deployed there.
 
